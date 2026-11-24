@@ -63,6 +63,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class ContextTests(unittest.TestCase):
+    def test_dsh_client_uses_running_variant_and_separate_web_port(self):
+        profile = session.manifest()['variants']['uncensored']
+        info = {'model': profile['model'], 'max_context': 131072}
+
+        def launch(command, *, env):
+            self.assertEqual(command[:3], ['/bin/dsh', 'web', '--patch'])
+            self.assertEqual(command[4:], ['--no-open', '--port', '3081'])
+            self.assertEqual(env['DSH_TELEMETRY_DISABLED'], '1')
+            self.assertEqual(Path(env['DSH_HOME']), session.STATE / 'dsh/uncensored')
+            patch_rows = json.loads(Path(command[3]).read_text())
+            route = patch_rows[0]['config']['providers']['strata-colab']
+            self.assertEqual(route['baseURL'], 'http://127.0.0.1:8086/v1')
+            self.assertEqual(route['models'][0]['contextWindow'], 131072)
+            self.assertEqual(route['models'][0]['maxTokens'], 32768)
+            self.assertEqual(patch_rows[1]['config']['model'], profile['model'])
+            return contextlib.nullcontext(Mock(wait=Mock(return_value=0)))
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(session, 'STATE', Path(directory)), \
+             patch.object(session, 'health', return_value=info) as health, \
+             patch.object(session, 'dsh_executable', return_value='/bin/dsh'), \
+             patch.object(session, 'catalog') as catalog, \
+             patch.object(session.subprocess, 'Popen', side_effect=launch), \
+             patch.object(sys, 'argv', ['colab-qwen', 'dsh-client', '--port', '8086', '--', '--port', '3081']), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(session.main(), 0)
+            health.assert_called_once_with(8086)
+            catalog.assert_not_called()
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_doctor_uses_256k_by_default_and_accepts_128k_override(self):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(session, 'STATE', Path(directory)), \

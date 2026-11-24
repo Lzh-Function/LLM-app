@@ -105,6 +105,33 @@ read-only（fine-grainedなら "Read" 権限のみ、リポジトリスコープ
 トークンはランタイムの一時SSDにだけ置き、GDriveには置かない。Driveは同じGoogleアカウントの他のデバイスから読めるうえ、runtimeを越えて残る。`stop` 時に削除し、runtime停止でも一緒に消える。値はログにもコマンドラインにも出さない。Hugging Faceが401/403を返した場合は無認証で自動リトライし、429は `Retry-After` を見て待つ。
 
 
+## DeepSeek Harness（dsh）で使う
+
+Node.js 24.9以上の環境で、リポジトリのルートから初回のみインストールする。
+
+```bash
+npm install --prefix codex/colab-qwen/.runtime/dsh @deepseek-ai/dsh@0.2.2-rc.5
+```
+
+```bash
+# Colabとdsh Web UIを起動
+./llm colab qwen dsh
+
+# 別ターミナルで start / codex が稼働している場合は、dshだけ接続
+./llm colab qwen dsh-client
+
+# 1回のタスクを実行して終了
+./llm colab qwen dsh -- headless 'READMEを読んで構成を説明して'
+```
+
+ターミナルに表示されるトークン付きのURLをブラウザで開く（既定ポートは3080）。
+Web UIのポートを変えるには `dsh -- --port 3081`、SSHトンネルのポートを変えるには `dsh --port 8086` をコマンド末尾に指定する。
+`dsh --variant uncensored` で無検閲版を起動できる。`dsh-client` は稼働中のモデル名とコンテキスト長を取得する。
+dshの1応答あたりの出力上限は推論を含めて32,768トークン。コンテキストが65,536未満なら、その半分を上限にする。
+
+dshはローカルで動作し、SSHトンネル経由でStrataの `/v1/chat/completions` を呼び出す。DeepSeekのAPIキーは不要。dshの会話履歴はローカルの `.runtime/dsh/<variant>/` に保存される。
+`dsh` の終了時はGDriveの同期後にColabを停止する。`dsh-client` の終了後も、起動元のColabは引き続き使える。
+
 ## 起動・終了を分ける
 
 ```bash

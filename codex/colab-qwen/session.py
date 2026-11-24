@@ -1,4 +1,4 @@
-"""A100 Colab/Strata lifecycle and local Codex client."""
+"""A100 Colab/Strata lifecycle and local Codex or DeepSeek Harness clients."""
 from __future__ import annotations
 
 import argparse
@@ -13,10 +13,12 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -196,6 +198,55 @@ def codex_command(port, context, arguments, profile):
     for key, value in settings.items():
         command += ['-c', key + '=' + json.dumps(value, ensure_ascii=False)]
     return command + list(arguments)
+
+
+def dsh_executable():
+    install = HERE / '.runtime/dsh'
+    local = install / 'node_modules/.bin/dsh'
+    executable = str(local) if os.access(local, os.X_OK) else shutil.which('dsh')
+    if not executable:
+        raise RuntimeError(
+            'DeepSeek Harness is required (Node.js >= 24.9). Install it with '
+            f'npm install --prefix {shlex.quote(str(install))} @deepseek-ai/dsh@0.2.2-rc.5'
+        )
+    return executable
+
+
+@contextmanager
+def dsh_launch(executable, port, context, arguments, variant, profile):
+    if arguments[:1] == ['headless']:
+        mode, *arguments = arguments
+    else:
+        mode = 'web'
+        arguments = ['--no-open', *arguments]
+    model = profile['model']
+    provider = 'strata-colab'
+    route = {
+        'displayName': profile['provider_name'],
+        'baseURL': f'http://127.0.0.1:{port}/v1',
+        'api': 'openai-completions',
+        'apiKeyEnv': 'STRATA_COLAB_DSH_KEY',
+        'compat': {'supportsDeveloperRole': False, 'maxTokensField': 'max_tokens',
+                   'supportsStore': False},
+        'models': [{
+            'id': model, 'name': profile['display_name'], 'contextWindow': context,
+            'maxTokens': min(32768, context // 2),
+            'input': ['text', 'image'] if profile.get('vision') else ['text'],
+            'reasoningEfforts': {'off': 'none', 'low': 'low', 'medium': 'medium', 'high': 'high'},
+        }],
+    }
+    patch = [
+        {'id': 'llm-pi-ai', 'config': {'providers': {provider: route}}},
+        {'id': 'agent-default-model', 'config': {
+            'provider': provider, 'model': model, 'reasoningEffort': 'high',
+        }},
+    ]
+    env = dict(os.environ, DSH_HOME=str(STATE / 'dsh' / variant),
+               DSH_TELEMETRY_DISABLED='1', STRATA_COLAB_DSH_KEY='local')
+    with tempfile.TemporaryDirectory(prefix='dsh-launch-', dir=STATE) as directory:
+        overlay = Path(directory) / 'colab.yml'
+        overlay.write_text(json.dumps(patch, ensure_ascii=False), encoding='utf-8')
+        yield [executable, mode, '--patch', str(overlay), *arguments], env
 
 
 class CommandTimeout(RuntimeError):
@@ -620,7 +671,7 @@ def interrupted(signum, frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['start', 'stop', 'codex', 'client',
+    parser.add_argument('command', choices=['start', 'stop', 'codex', 'client', 'dsh', 'dsh-client',
                                             'status', 'doctor', 'check-drive'])
     parser.add_argument('--port', type=int, default=8085)
     parser.add_argument('--context', type=int, choices=[32768, 65536, 131072, 262144], default=262144)
@@ -642,8 +693,8 @@ def main():
         parser.error('--force is supported only with stop')
     if extra[:1] == ['--']:
         extra = extra[1:]
-    if extra and args.command not in ('client', 'codex'):
-        parser.error('Extra arguments are supported only after client/codex --')
+    if extra and args.command not in ('client', 'codex', 'dsh', 'dsh-client'):
+        parser.error('Extra arguments are supported only after client/codex/dsh/dsh-client --')
     if (not 1 <= args.port <= 65535 or
             (args.max_hours is not None and args.max_hours <= 0) or
             args.startup_minutes <= 0 or args.flush_minutes <= 0):
@@ -671,7 +722,9 @@ def main():
         subprocess.run(['colab', 'status', '-s', SESSION], check=True)
         say('API: ' + json.dumps(health(args.port), ensure_ascii=False))
         return 0
-    if args.command == 'client':
+    if args.command in ('dsh', 'dsh-client'):
+        executable = dsh_executable()
+    if args.command in ('client', 'dsh-client'):
         info = health(args.port)
         if not info:
             raise RuntimeError(f'Start {LLM_COMMAND} colab qwen start in another terminal first.')
@@ -680,6 +733,15 @@ def main():
             raise RuntimeError(f'稼働中の変種は {running} です。{args.variant} を使うには先に stop して起動し直す。')
         context = info['max_context']
         say('接続先の変種: ' + running)
+        if args.command == 'dsh-client':
+            with dsh_launch(executable, args.port, context, extra, running, profile) as (command, env):
+                with subprocess.Popen(command, env=env) as child:
+                    # A supervisor can stop this launcher without signaling its process group.
+                    previous = signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+                    try:
+                        return child.wait()
+                    finally:
+                        signal.signal(signal.SIGTERM, previous)
         catalog(context, profile)
         return subprocess.call(codex_command(args.port, context, extra, profile))
     lock = (STATE / 'session.lock').open('a+')
@@ -698,6 +760,7 @@ def main():
     if args.max_hours is not None:
         signal.alarm(max(1, int(args.max_hours * 3600)))
     result = 0
+    client_resources = ExitStack()
     try:
         if args.command == 'check-drive':
             session.check_drive()
@@ -706,9 +769,14 @@ def main():
         child = None
         if args.command == 'codex':
             child = subprocess.Popen(codex_command(args.port, args.context, extra, session.profile))
+        elif args.command == 'dsh':
+            command, env = client_resources.enter_context(
+                dsh_launch(executable, args.port, args.context, extra, session.variant, session.profile))
+            child = subprocess.Popen(command, env=env)
         else:
             say(f'このターミナルは起動したまま使います。Ctrl+C または別ターミナルの {LLM_COMMAND} colab qwen stop で終了。')
             say(f'Codex: {LLM_COMMAND} colab qwen client -- [Codex arguments]')
+            say(f'DeepSeek Harness: {LLM_COMMAND} colab qwen dsh-client')
             say(f'起動した変種: {session.variant} ({session.profile["model"]})')
         if child is not None:
             session.children.append(child)
@@ -733,6 +801,7 @@ def main():
             if sync_confirmed is not False:
                 state_path.unlink(missing_ok=True)
         finally:
+            client_resources.close()
             lock.close()
         if sync_confirmed is False and sys.exc_info()[0] is None:
             raise RuntimeError('GDriveの同期完了を確認できずruntimeを残しています。drive-sync-status.jsonを確認してください。')
