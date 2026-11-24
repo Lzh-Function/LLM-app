@@ -145,6 +145,43 @@ class ConfigurationTests(unittest.TestCase):
         core.assert_called_once()
         exec_guard.assert_called_once()
 
+    def test_bubblewrap_uses_signed_ubuntu_archive_when_default_apt_cache_fails(self):
+        original_is_dir, original_is_file, original_read_text = Path.is_dir, Path.is_file, Path.read_text
+        commands, sources = [], []
+
+        def is_dir(path):
+            return path == Path('/content') or original_is_dir(path)
+
+        def is_file(path):
+            return path == Path('/usr/share/keyrings/ubuntu-archive-keyring.gpg') or original_is_file(path)
+
+        def read_text(path, *args, **kwargs):
+            return 'ID=ubuntu\nVERSION_CODENAME=noble\n' if path == Path('/etc/os-release') else original_read_text(path, *args, **kwargs)
+
+        def apt(command, **kwargs):
+            commands.append(command)
+            if len(commands) == 2:
+                source = next(value.split('=', 1)[1] for value in command if value.startswith('Dir::Etc::sourcelist='))
+                sources.append(Path(source).read_text())
+                self.assertEqual(Path(source).parent.stat().st_mode & 0o777, 0o755)
+                self.assertEqual(Path(source).stat().st_mode & 0o777, 0o644)
+            return subprocess.CompletedProcess(command, 100 if len(commands) == 1 else 0, 'package unavailable')
+
+        with patch.object(privacy.os, 'geteuid', return_value=0), \
+             patch.object(Path, 'is_dir', is_dir), patch.object(Path, 'is_file', is_file), \
+             patch.object(Path, 'read_text', read_text), \
+             patch.object(privacy.shutil, 'which', side_effect=[None, '/usr/bin/bwrap']), \
+             patch.object(privacy.subprocess, 'run', side_effect=apt), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(privacy.bubblewrap_binary(), '/usr/bin/bwrap')
+        self.assertEqual(len(commands), 3)
+        self.assertEqual(commands[0][:2], ['apt-get', 'install'])
+        self.assertEqual(commands[1][-2:], ['update', '-qq'])
+        self.assertEqual(commands[2][-1], 'bubblewrap')
+        self.assertIn('signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg', sources[0])
+        self.assertIn('noble-updates main universe', sources[0])
+        self.assertNotIn('ppa', sources[0])
+
     def test_namespace_launcher_does_not_drop_mount_privileges_before_bubblewrap(self):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(privacy, 'preflight', return_value=None), \

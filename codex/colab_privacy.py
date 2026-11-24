@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import resource
 import shutil
 import stat
@@ -288,8 +289,44 @@ def bubblewrap_binary():
         raise PrivacyError('Landlock unavailable and bubblewrap is missing; install bubblewrap to use read-only mounts')
     # Install only in the disposable Colab VM, before accepting conversations.
     print('Installing bubblewrap in Colab for read-only mount protection', flush=True)
-    for command in (['apt-get', 'update', '-qq'], ['apt-get', 'install', '-qq', '-y', '--no-install-recommends', 'bubblewrap']):
-        subprocess.run(command, check=True, timeout=180)
+    install = ['apt-get', 'install', '-qq', '-y', '--no-install-recommends', 'bubblewrap']
+    cached = subprocess.run(install, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
+    if cached.returncode:
+        # The Colab image may contain an unrelated broken third-party APT source.
+        # Use only Ubuntu's signed archive for the one missing sandbox package.
+        release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines()
+                       if '=' in line)
+        codename = release.get('VERSION_CODENAME', '').strip('"')
+        if release.get('ID', '').strip('"') != 'ubuntu' or not re.fullmatch(r'[a-z0-9]+', codename):
+            raise PrivacyError('bubblewrap is missing and the Colab OS is not a recognized Ubuntu release')
+        keyring = Path('/usr/share/keyrings/ubuntu-archive-keyring.gpg')
+        if not keyring.is_file():
+            raise PrivacyError('Ubuntu archive signing key is missing; cannot install bubblewrap safely')
+        archive = ('http://ports.ubuntu.com/ubuntu-ports' if platform.machine() == 'aarch64'
+                   else 'http://archive.ubuntu.com/ubuntu')
+        with tempfile.TemporaryDirectory(prefix='colab-privacy-apt-') as directory:
+            Path(directory).chmod(0o755)  # APT's unprivileged downloader must traverse this directory.
+            sources = Path(directory) / 'ubuntu.list'
+            lists = Path(directory) / 'lists'
+            lists.mkdir(mode=0o755)
+            lists.chmod(0o755)
+            sources.write_text(''.join(
+                f'deb [signed-by={keyring}] {archive} {suite} main universe\n'
+                for suite in (codename, codename + '-updates')))
+            sources.chmod(0o644)
+            options = ['-o', f'Dir::Etc::sourcelist={sources}', '-o', 'Dir::Etc::sourceparts=-',
+                       '-o', f'Dir::State::lists={lists}', '-o', 'Acquire::Retries=2']
+            for stage, command in (('update', ['apt-get', *options, 'update', '-qq']),
+                                   ('install', ['apt-get', *options, *install[1:]])):
+                result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        text=True, timeout=180)
+                if result.returncode:
+                    errors = [line for line in result.stdout.splitlines()
+                              if line.startswith(('E:', 'Err:', 'W:'))]
+                    detail = ' '.join(errors[-3:]) or 'no APT diagnostic'
+                    detail = re.sub(r'https?://\S+', '<repository>', detail)[:500]
+                    raise PrivacyError(f'bubblewrap installation failed at {stage} '
+                                       f'(exit {result.returncode}): {detail}')
     binary = shutil.which('bwrap')
     if not binary:
         raise PrivacyError('bubblewrap installation did not provide bwrap')
