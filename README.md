@@ -36,10 +36,10 @@ WSL2 + Dev Container 上で、llama.cpp・Prism ML を使って LLM を動かす
 | 起動設定のあるローカルモデル一覧 | `./llm model` |
 | チャット用モデルAPI | `./llm model qwen3.5-9b`、`./llm model gemma4-26b-a4b`、`./llm model ternary-bonsai-2-27b-abliterated` |
 | ローカルCodex用API | `./llm codex qwen-9b`、`./llm codex bonsai` |
-| Colab | `./llm colab qwen codex`、[`./llm colab qwen dsh`](codex/colab-qwen/README.md#deepseek-harnessdshで使う)、`./llm colab glm codex --variant full` |
+| Colab | `./llm colab qwen codex`、[`./llm colab qwen dsh`](codex/colab-qwen/README.md#deepseek-harnessdshで使う)、`./llm colab glm codex --variant full`、[`./llm colab inkling dsh`](codex/colab-qwen/README.md#inkling-2-miniを標準a100で使う) |
 | 音声バックエンド単体 | `./llm voice aivisspeech`、`./llm voice voicevox`、`./llm voice irodori`、`./llm voice qwen` |
 
-`./llm --help` でコマンド一覧、`./llm model` で起動設定のあるローカルモデル一覧を表示する。モデルの重みや依存環境の準備状況は起動時に確認される。Colabの`start`・`stop`・`prepare`などは、`./llm colab qwen ...` / `./llm colab glm ...` の末尾に従来どおり渡せる。
+`./llm --help` でコマンド一覧、`./llm model` で起動設定のあるローカルモデル一覧を表示する。モデルの重みや依存環境の準備状況は起動時に確認される。Colabの`start`・`stop`・`prepare`などは、`./llm colab qwen ...` / `./llm colab glm ...` / `./llm colab inkling ...` の末尾に渡せる。
 
 ## 使い始める
 

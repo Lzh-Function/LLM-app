@@ -122,7 +122,9 @@ def check_drive_space(data, profile):
         if item['destination'].endswith('.gguf'):
             print(f'GGUF cache: {path.name}: {present / 1e9:.2f}/{item["size"] / 1e9:.2f} GB', flush=True)
     # Leave space for the dense pack, tokenizer and small engine artifacts.
-    reserve = 128 * 1024 * 1024 if (data / profile['pack'] / '.complete.json').is_file() else 5_000_000_000
+    pack = profile.get('pack')
+    reserve = (128 * 1024 * 1024 if not pack or (data / pack / '.complete.json').is_file()
+               else 5_000_000_000)
     free = shutil.disk_usage(data).free
     print(f'Drive reported free space: {free / 1e9:.2f} GB; need about {(missing + reserve) / 1e9:.2f} GB', flush=True)
     if free < missing + reserve:
@@ -339,14 +341,17 @@ def copy_model_tree(source, destination):
 
 
 def check_runtime_space(data, profile):
-    pack = data / profile['pack']
-    pack_bytes = sum(p.stat().st_size for p in model_tree_files(pack)) if pack.is_dir() else SSD_RESERVE
+    pack_bytes = 0
+    if pack_name := profile.get('pack'):
+        pack = data / pack_name
+        pack_bytes = (sum(p.stat().st_size for p in model_tree_files(pack))
+                      if pack.is_dir() else SSD_RESERVE)
     required = sum(item['size'] for item in profile['files']) + pack_bytes + SSD_RESERVE
     free = shutil.disk_usage(WORK).free
     print(f'Runtime SSD free: {free / 1e9:.2f} GB; model bodies, pack and reserve: '
           f'{required / 1e9:.2f} GB (DriveFS cache also uses runtime disk)', flush=True)
     if free < required:
-        raise RuntimeError('Not enough runtime SSD space for the selected Qwen model; copy not started.')
+        raise RuntimeError('Not enough runtime SSD space for the selected model; copy not started.')
 
 
 def fetch_verified(url, path, size, sha256, *, reverify=False, skip_cache_mtime=True,
@@ -508,6 +513,53 @@ def ensure_vision_encoder(source, cache, workers):
     return binary
 
 
+def inkling_engine_config(source, engine, data, profile, context, manifest, nvcc):
+    return {
+        'exe': str(engine), 'cwd': str(source), 'arch': 'inkling2_loop',
+        'args': ['--native', str(data / profile['native']), '--vision', str(data / profile['vision']),
+                 '--max-context', str(context), '--kv', 'fp8', '--kv-offload', 'off',
+                 '--draft', 'dspark'],
+        'parallel': manifest['parallel'], 'drafting': 'dspark',
+        'tokenizer': str(data / profile['tokenizer']), 'model_name': profile['model'],
+        'log': '/dev/null', 'host': '127.0.0.1', 'port': manifest['server_port'],
+        'gpu': 0, 'gpus_asked': True, 'open_browser': False, 'api_monitor': False,
+        'lib_dirs': [str(Path(nvcc).resolve().parent.parent / 'lib64')],
+    }
+
+
+def ensure_inkling_engine(source, cached, nvcc):
+    engine = source / 'engine/strata-inkling'
+    if cached.is_file():
+        shutil.copy2(cached, engine)
+        engine.chmod(0o755)
+        print('Cached A100 Inkling engine:', cached, flush=True)
+        return engine
+    build = source / 'build-inkling'
+    run('cmake', '-S', source.parent / 'engine/src/inkling2', '-B', build,
+        '-DCMAKE_BUILD_TYPE=Release', '-DSTRATA_ENABLE_CUDA=ON',
+        '-DCMAKE_CUDA_ARCHITECTURES=80', f'-DCMAKE_CUDA_COMPILER={nvcc}')
+    run('cmake', '--build', build, '--target', 'strata-inkling', '-j', min(os.cpu_count() or 2, 8))
+    shutil.copy2(build / 'strata-inkling', engine)
+    copy_model_file(engine, cached, engine.stat().st_size, reserve=0)
+    return engine
+
+
+def serve_inkling(argv):
+    # Both API dialects converge on prepare(), including requests without an explicit cap.
+    sys.path.insert(0, str(Path.cwd()))
+    from serve import server
+
+    cap = int(argv[0])
+
+    class OutputLimitedService(server.Service):
+        def prepare(self, messages, tools, kwargs, max_new=None, force=None, req=None, cancel=None):
+            limited = min(max_new, cap) if max_new and max_new > 0 else cap
+            return super().prepare(messages, tools, kwargs, limited, force, req, cancel)
+
+    server.Service = OutputLimitedService
+    return server.main(argv[1:])
+
+
 def pack_complete(pack, identity):
     """IQ packs use index.txt; dense.txt belongs to the separate MTP pack."""
     try:
@@ -536,6 +588,7 @@ def main():
     WORK.mkdir(exist_ok=True)
     manifest = json.loads((WORK / 'manifest.json').read_text())
     variant, profile = select_variant(manifest, args.variant)
+    inkling = manifest.get('family') == 'inkling'
     check_server_port(manifest['server_port'])  # Fail before building or downloading.
     check_privacy()  # Refuse an unsupported kernel before downloading/building the model.
     check_drive_space(data, profile)
@@ -546,7 +599,11 @@ def main():
     if 'A100' not in gpu or '8.0' not in gpu:
         raise RuntimeError('Expected the requested A100 (sm_80); refusing a different accelerator.')
     ram_kib = int(re.search(r'MemTotal:\s+(\d+)', Path('/proc/meminfo').read_text()).group(1))
-    if ram_kib < 96 * 1024 * 1024:
+    if inkling:
+        vram_mib = int(gpu.split(',')[1].strip())
+        if not 38 * 1024 <= vram_mib < 48 * 1024 or ram_kib < 64 * 1024 * 1024:
+            raise RuntimeError('Inkling requires a standard A100 (40 GiB VRAM, at least 64 GiB host RAM).')
+    elif ram_kib < 96 * 1024 * 1024:
         raise RuntimeError('Expected high-mem RAM >=96 GiB; avoiding Drive expert streaming.')
     nvcc = shutil.which('nvcc')
     if not nvcc:
@@ -572,7 +629,9 @@ def main():
     engine = source / 'engine/strata'
     engine.parent.mkdir(exist_ok=True)
     library_name = 'libstrata_kq.so'
-    if cached.is_file():
+    if inkling:
+        engine = ensure_inkling_engine(source, cached.with_name('strata-inkling'), nvcc)
+    elif cached.is_file():
         cached_library = cached.with_name(library_name)
         if cached_library.is_file():
             shutil.copy2(cached_library, engine.with_name(library_name))
@@ -613,6 +672,15 @@ def main():
     config_path = WORK / 'strata.json'
     port = manifest['server_port']
     os.environ['STRATA_ENGINE_READY_S'] = str(args.engine_ready_seconds)
+    if inkling:
+        config = inkling_engine_config(source, engine, runtime_data, profile, args.context, manifest, nvcc)
+        atomic_json(config_path, config)
+        print(f'Starting {profile["model"]} on localhost:{port}: '
+              f'{args.context} context, {manifest["parallel"]} slots, FP8 KV', flush=True)
+        serve_private([python, '-B', Path(__file__).resolve(), '--serve-inkling',
+                       profile['max_output_tokens'], '--engine', 'strata', '--config', config_path,
+                       '--port', port], source)
+        return
     pack = data / profile['pack']
     pack_identity = {'strata': manifest['strata_commit'], 'gguf': profile['files'][0]['sha256']}
     runtime_pack = runtime_data / profile['pack']
@@ -640,6 +708,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--serve-inkling']:
+        sys.exit(serve_inkling(sys.argv[2:]))
     try:
         main()
     except BaseException:

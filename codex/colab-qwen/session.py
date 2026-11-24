@@ -26,6 +26,7 @@ ROOT = HERE.parents[1]
 LLM_COMMAND = ROOT / 'llm'
 STATE = HERE / '.runtime'
 SESSION = 'strata-qwen'
+FAMILY = 'qwen'
 # The token stays outside the repository and outside Drive; only its bytes travel to the scratch SSD.
 HF_TOKEN_FILE = Path.home() / '.config' / 'hf' / 'token'
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -96,8 +97,12 @@ def say(message):
     print(f'[{SESSION}]', message, flush=True)
 
 
+def manifest_path():
+    return HERE / ('manifest-inkling.json' if FAMILY == 'inkling' else 'manifest.json')
+
+
 def manifest():
-    return json.loads((HERE / 'manifest.json').read_text())
+    return json.loads(manifest_path().read_text())
 
 
 def select_variant(name):
@@ -135,6 +140,16 @@ def health(port, model=None):
         return info if info.get('model') in (served if model is None else {model}) else None
     except (OSError, ValueError, urllib.error.URLError):
         return None
+
+
+def verify_inkling_slots(port, context, expected_slots):
+    with OPENER.open(f'http://127.0.0.1:{port}/v1/status', timeout=5) as response:
+        status = json.load(response)
+    serving = status.get('concurrency', {}).get('serving')
+    actual_context = status.get('context', {}).get('max_positions')
+    if serving != expected_slots or actual_context != context:
+        raise RuntimeError(f'Inkling expected {expected_slots} slots at {context} context, '
+                           f'but Strata reported {serving} slots at {actual_context}.')
 
 
 def available_port(port):
@@ -218,7 +233,8 @@ def dsh_launch(executable, port, context, arguments, variant, profile):
         mode, *arguments = arguments
     else:
         mode = 'web'
-        arguments = ['--no-open', *arguments]
+        web_port = ['--port', '3081'] if FAMILY == 'inkling' else []
+        arguments = ['--no-open', *web_port, *arguments]
     model = profile['model']
     provider = 'strata-colab'
     route = {
@@ -230,7 +246,7 @@ def dsh_launch(executable, port, context, arguments, variant, profile):
                    'supportsStore': False},
         'models': [{
             'id': model, 'name': profile['display_name'], 'contextWindow': context,
-            'maxTokens': min(32768, context // 2),
+            'maxTokens': profile.get('max_output_tokens', min(32768, context // 2)),
             'input': ['text', 'image'] if profile.get('vision') else ['text'],
             'reasoningEfforts': {'off': 'none', 'low': 'low', 'medium': 'medium', 'high': 'high'},
         }],
@@ -394,16 +410,21 @@ class Session:
             raise RuntimeError('colab is required.')
         status = self.colab('status', '-s', SESSION, stdout=subprocess.PIPE, text=True, timeout=30)
         if f"Session '{SESSION}' not found." not in status:
-            raise RuntimeError(f'Session {SESSION} already exists. Use {LLM_COMMAND} colab qwen stop first.')
+            raise RuntimeError(f'Session {SESSION} already exists. Use {LLM_COMMAND} colab {FAMILY} stop first.')
         self.owned = True  # Also clean up an allocation interrupted before READY.
-        say('ColabにA100 high-memの割当を要求します（最大5分）。')
+        high_mem = FAMILY != 'inkling'
+        shape = 'A100 high-mem' if high_mem else '標準A100'
+        allocation = ['new', '-s', SESSION, '--gpu', 'A100']
+        if high_mem:
+            allocation.append('--high-mem')
+        say(f'Colabに{shape}の割当を要求します（最大5分）。')
         try:
-            output = self.colab('new', '-s', SESSION, '--gpu', 'A100', '--high-mem', timeout=300,
+            output = self.colab(*allocation, timeout=300,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         except subprocess.CalledProcessError as exc:
             output = exc.output or ''
             unavailable = 'Service Unavailable' in output
-            record = {'stage': 'allocation', 'time_unix': time.time(), 'gpu': 'A100', 'high_mem': True,
+            record = {'stage': 'allocation', 'time_unix': time.time(), 'gpu': 'A100', 'high_mem': high_mem,
                       'returncode': exc.returncode,
                       'reason': 'service_unavailable' if unavailable else 'unknown'}
             path = STATE / 'allocation-error.json'
@@ -411,7 +432,7 @@ class Session:
             path.chmod(0o600)
             if unavailable:
                 raise RuntimeError(
-                    'ColabがA100 high-memの割当要求に503 Service Unavailableを返しました。'
+                    f'Colabが{shape}の割当要求に503 Service Unavailableを返しました。'
                     'GDrive認証には進んでいません。空き状況またはサービス側の問題が考えられますが、'
                     '詳細理由は未確定です。時間を置いて同じコマンドを再実行してください。'
                 ) from None
@@ -448,7 +469,7 @@ class Session:
             self.drive_mounted = True
             return
         if not sys.stdin.isatty():
-            raise RuntimeError(f'GDrive authorization needs a terminal. Run {LLM_COMMAND} colab qwen start in your terminal.')
+            raise RuntimeError(f'GDrive authorization needs a terminal. Run {LLM_COMMAND} colab {FAMILY} start in your terminal.')
         try:
             if getattr(self.args, 'drive_auth', 'cli') == 'browser':
                 self.mount_drive_browser(probe)
@@ -519,7 +540,7 @@ class Session:
                   timeout=120, retry_safe=True, stage='runtime再接続・準備',
                   progress='runtime再接続・準備の完了を待っています。')
         self.colab('upload', '-s', SESSION, str(HERE / 'remote.py'), 'content/strata-qwen/remote.py', timeout=45)
-        self.colab('upload', '-s', SESSION, str(HERE / 'manifest.json'), 'content/strata-qwen/manifest.json', timeout=45)
+        self.colab('upload', '-s', SESSION, str(manifest_path()), 'content/strata-qwen/manifest.json', timeout=45)
         self.colab('upload', '-s', SESSION, str(HERE.parent / 'colab_privacy.py'),
                    'content/strata-qwen/colab_privacy.py', timeout=45)
         self.upload_hf_token('content/strata-qwen')
@@ -552,6 +573,8 @@ class Session:
             if self.master.poll() is not None:
                 raise RuntimeError(f'SSH tunnel failed. See {STATE / "ssh.log"}')
             if health(self.args.port, self.profile['model']):
+                if FAMILY == 'inkling':
+                    verify_inkling_slots(self.args.port, self.args.context, config['parallel'])
                 say(f'準備完了: http://127.0.0.1:{self.args.port}/v1 ({self.variant})')
                 return
             if Path(self.socket).exists():
@@ -588,7 +611,7 @@ class Session:
         except Exception as exc:
             record['error_type'] = type(exc).__name__
             say('GDriveの同期完了を確認できませんでした。未同期データを保護するためruntimeを残します。')
-            say(f'再試行: {LLM_COMMAND} colab qwen stop（待機中もruntimeの利用時間を消費します）。')
+            say(f'再試行: {LLM_COMMAND} colab {FAMILY} stop（待機中もruntimeの利用時間を消費します）。')
         record['finished_at'] = time.time()
         path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n')
         return record['confirmed']
@@ -673,9 +696,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['start', 'stop', 'codex', 'client', 'dsh', 'dsh-client',
                                             'status', 'doctor', 'check-drive'])
-    parser.add_argument('--port', type=int, default=8085)
+    parser.add_argument('--port', type=int, default=8087 if FAMILY == 'inkling' else 8085)
     parser.add_argument('--context', type=int, choices=[32768, 65536, 131072, 262144], default=262144)
-    parser.add_argument('--data-dir', default='/content/drive/MyDrive/Strata-data')
+    parser.add_argument('--data-dir', default=('/content/drive/MyDrive/Strata-Inkling-data'
+                                               if FAMILY == 'inkling' else '/content/drive/MyDrive/Strata-data'))
     parser.add_argument('--variant', help='Model variant (default from manifest)')
     parser.add_argument('--max-hours', type=float,
                         help='Optional hard runtime lifetime, including setup (default: no local time limit)')
@@ -727,7 +751,7 @@ def main():
     if args.command in ('client', 'dsh-client'):
         info = health(args.port)
         if not info:
-            raise RuntimeError(f'Start {LLM_COMMAND} colab qwen start in another terminal first.')
+            raise RuntimeError(f'Start {LLM_COMMAND} colab {FAMILY} start in another terminal first.')
         running, profile = profile_for_model(info['model'])
         if args.variant and args.variant != running:
             raise RuntimeError(f'稼働中の変種は {running} です。{args.variant} を使うには先に stop して起動し直す。')
@@ -774,9 +798,9 @@ def main():
                 dsh_launch(executable, args.port, args.context, extra, session.variant, session.profile))
             child = subprocess.Popen(command, env=env)
         else:
-            say(f'このターミナルは起動したまま使います。Ctrl+C または別ターミナルの {LLM_COMMAND} colab qwen stop で終了。')
-            say(f'Codex: {LLM_COMMAND} colab qwen client -- [Codex arguments]')
-            say(f'DeepSeek Harness: {LLM_COMMAND} colab qwen dsh-client')
+            say(f'このターミナルは起動したまま使います。Ctrl+C または別ターミナルの {LLM_COMMAND} colab {FAMILY} stop で終了。')
+            say(f'Codex: {LLM_COMMAND} colab {FAMILY} client -- [Codex arguments]')
+            say(f'DeepSeek Harness: {LLM_COMMAND} colab {FAMILY} dsh-client')
             say(f'起動した変種: {session.variant} ({session.profile["model"]})')
         if child is not None:
             session.children.append(child)
@@ -795,7 +819,7 @@ def main():
         try:
             sync_confirmed = session.close()
         except Exception:
-            say(f'終了処理に失敗しました。runtimeを確認し、{LLM_COMMAND} colab qwen stop で同期・停止を再試行してください。')
+            say(f'終了処理に失敗しました。runtimeを確認し、{LLM_COMMAND} colab {FAMILY} stop で同期・停止を再試行してください。')
             raise
         else:
             if sync_confirmed is not False:
@@ -809,6 +833,11 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--inkling']:
+        sys.argv.pop(1)
+        FAMILY = 'inkling'
+        SESSION = 'strata-inkling'
+        STATE = STATE / 'inkling'
     try:
         sys.exit(main())
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:

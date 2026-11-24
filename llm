@@ -13,7 +13,7 @@ Usage: ./llm <service> [arguments]
   dashboard [args]            Resource dashboard (:5090)
   model [model-id] [args]    List models or start a local model API (:5071)
   codex <profile> [args]     Local Codex model API
-  colab <qwen|glm> [args]    Colab runtime and Codex client
+  colab <qwen|glm|inkling> [args]  Colab models and clients
   voice <engine> [args]      aivisspeech, voicevox, irodori, qwen
 
 Run ./llm model to list configured local models. A model directory needs
@@ -87,8 +87,9 @@ case "$service" in
         [[ $# -gt 0 ]] && shift
         case "$provider" in
             qwen) exec python3 "$LLM_ROOT/codex/colab-qwen/session.py" "$@" ;;
+            inkling) exec python3 "$LLM_ROOT/codex/colab-qwen/session.py" --inkling "$@" ;;
             glm) exec python3 "$LLM_ROOT/codex/colab-glm/session.py" "$@" ;;
-            *) fail 'Choose colab qwen or colab glm.' ;;
+            *) fail 'Choose colab qwen, glm or inkling.' ;;
         esac
         ;;
     voice)

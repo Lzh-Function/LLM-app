@@ -1,0 +1,84 @@
+{
+  "family": "inkling",
+  "strata_commit": "a34979fc94f3d126b9bb8210f4ad311345688b52",
+  "strata_version": "0.2.20",
+  "server_port": 18082,
+  "parallel": 2,
+  "default_variant": "uncensored",
+  "variants": {
+    "uncensored": {
+      "model": "inkling-2-mini-sq-20-abliterated",
+      "display_name": "Inkling 2 Mini SQ-20 Abliterated (Colab A100)",
+      "provider_name": "Strata Colab Inkling A100",
+      "max_output_tokens": 32768,
+      "native": "Inkling-2-Mini-SQ-20-abliterated.strata",
+      "vision": "Inkling-2-Mini-Vision.strata",
+      "tokenizer": "strata-tokenizer",
+      "files": [
+        {
+          "repo": "SC117/Inkling-2-Mini-abliterated-Strata",
+          "revision": "ae324ac3676b97a3f67b475ffc2534c7521ff7c4",
+          "source": "Inkling-2-Mini-SQ-20-abliterated.strata",
+          "destination": "Inkling-2-Mini-SQ-20-abliterated.strata",
+          "size": 19346685952,
+          "sha256": "4633e0420168ebf0913b6d834397c297e330885bcd45f1501462ed350c50a0a2",
+          "fetch": "huggingface"
+        },
+        {
+          "repo": "SC117/Inkling-2-Mini-abliterated-Strata",
+          "revision": "ae324ac3676b97a3f67b475ffc2534c7521ff7c4",
+          "source": "Inkling-2-Mini-Vision.strata",
+          "destination": "Inkling-2-Mini-Vision.strata",
+          "size": 636526592,
+          "sha256": "6589eff47f9c20bc3a032faa3d449f10bf4f04a84cc6b2ee8a44d51d2b6fc677",
+          "fetch": "huggingface"
+        },
+        {
+          "repo": "SC117/Inkling-2-Mini-abliterated-Strata",
+          "revision": "ae324ac3676b97a3f67b475ffc2534c7521ff7c4",
+          "source": "strata-tokenizer/chat_template.jinja",
+          "destination": "strata-tokenizer/chat_template.jinja",
+          "size": 6868,
+          "sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+          "fetch": "huggingface"
+        },
+        {
+          "repo": "SC117/Inkling-2-Mini-abliterated-Strata",
+          "revision": "ae324ac3676b97a3f67b475ffc2534c7521ff7c4",
+          "source": "strata-tokenizer/merges.txt",
+          "destination": "strata-tokenizer/merges.txt",
+          "size": 5068196,
+          "sha256": "31adaca150ddf0854db8921fca2f55294a28fa149a12eb7cd763a878acda08a7",
+          "fetch": "huggingface"
+        },
+        {
+          "repo": "SC117/Inkling-2-Mini-abliterated-Strata",
+          "revision": "ae324ac3676b97a3f67b475ffc2534c7521ff7c4",
+          "source": "strata-tokenizer/token_type.json",
+          "destination": "strata-tokenizer/token_type.json",
+          "size": 600174,
+          "sha256": "40bc8fac625623eab04a1645833e3f2f3aab0adeb581e8793e2350ca53922c3a",
+          "fetch": "huggingface"
+        },
+        {
+          "repo": "SC117/Inkling-2-Mini-abliterated-Strata",
+          "revision": "ae324ac3676b97a3f67b475ffc2534c7521ff7c4",
+          "source": "strata-tokenizer/tokenizer.json",
+          "destination": "strata-tokenizer/tokenizer.json",
+          "size": 262,
+          "sha256": "6dc20cc00088745b809be45a0b002150ccdb67de68d55bb47c21f7bc214815c5",
+          "fetch": "huggingface"
+        },
+        {
+          "repo": "SC117/Inkling-2-Mini-abliterated-Strata",
+          "revision": "ae324ac3676b97a3f67b475ffc2534c7521ff7c4",
+          "source": "strata-tokenizer/vocab.json",
+          "destination": "strata-tokenizer/vocab.json",
+          "size": 4195928,
+          "sha256": "e31303ccaacbe11b82275695f26c25515505210a379193a6336a760cf91888f6",
+          "fetch": "huggingface"
+        }
+      ]
+    }
+  }
+}

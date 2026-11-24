@@ -58,6 +58,8 @@ class LauncherTests(unittest.TestCase):
             (("codex", "qwen-9b"), self.root / "qwen3.5-9b/serve-codex.sh", ()),
             (("codex", "bonsai"), self.root / "ternary-bonsai-2-27b-abliterated/serve-codex.sh", ()),
             (("colab", "qwen", "codex"), self.binary / "python3", (str(self.root / "codex/colab-qwen/session.py"),)),
+            (("colab", "inkling", "dsh"), self.binary / "python3",
+             (str(self.root / "codex/colab-qwen/session.py"), "--inkling")),
             (("colab", "glm", "start"), self.binary / "python3", (str(self.root / "codex/colab-glm/session.py"),)),
             (("voice", "aivisspeech"), self.root / "aivisspeech/serve.sh", ()),
             (("voice", "voicevox"), self.root / "voicevox/serve.sh", ()),

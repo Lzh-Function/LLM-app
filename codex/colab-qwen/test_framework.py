@@ -63,6 +63,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class ContextTests(unittest.TestCase):
+    def test_inkling_requests_standard_a100(self):
+        with patch.object(session, 'FAMILY', 'inkling'), \
+             patch.object(session, 'SESSION', 'strata-inkling'), \
+             patch.object(session.shutil, 'which', return_value='/bin/colab'), \
+             contextlib.redirect_stdout(io.StringIO()):
+            instance = session.Session(SimpleNamespace())
+            with patch.object(instance, 'colab',
+                              side_effect=["Session 'strata-inkling' not found.", 'Ready']) as colab:
+                instance.allocate()
+            self.assertEqual(colab.call_args.args, ('new', '-s', 'strata-inkling', '--gpu', 'A100'))
+            self.assertEqual(instance.profile['max_output_tokens'], 32768)
+
+    def test_inkling_engine_config_uses_fp8_and_two_slots_at_256k(self):
+        with patch.object(session, 'FAMILY', 'inkling'):
+            manifest = session.manifest()
+            _, profile = session.select_variant(None)
+        config = remote.inkling_engine_config(Path('/source'), Path('/bin/strata-inkling'), Path('/ssd'),
+                                              profile, 262144, manifest, '/bin/nvcc')
+        self.assertEqual(config['parallel'], 2)
+        self.assertEqual(config['args'], [
+            '--native', '/ssd/' + profile['native'], '--vision', '/ssd/' + profile['vision'],
+            '--max-context', '262144', '--kv', 'fp8', '--kv-offload', 'off', '--draft', 'dspark',
+        ])
+        self.assertEqual(config['arch'], 'inkling2_loop')
+        self.assertTrue(all(item['fetch'] == 'huggingface' for item in profile['files']))
+
     def test_dsh_client_uses_running_variant_and_separate_web_port(self):
         profile = session.manifest()['variants']['uncensored']
         info = {'model': profile['model'], 'max_context': 131072}

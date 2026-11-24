@@ -132,6 +132,19 @@ dshの1応答あたりの出力上限は推論を含めて32,768トークン。�
 dshはローカルで動作し、SSHトンネル経由でStrataの `/v1/chat/completions` を呼び出す。DeepSeekのAPIキーは不要。dshの会話履歴はローカルの `.runtime/dsh/<variant>/` に保存される。
 `dsh` の終了時はGDriveの同期後にColabを停止する。`dsh-client` の終了後も、起動元のColabは引き続き使える。
 
+## Inkling 2 Miniを標準A100で使う
+
+[SC117のInkling 2 Mini Abliterated SQ-20](https://huggingface.co/SC117/Inkling-2-Mini-abliterated-Strata)を、標準A100（40 GiB VRAM）で起動する。既定は256K・2推論枠・FP8 KV・DSpark・画像入力あり。Strata 0.2.20の専用エンジン `strata-inkling` を使い、起動時に有効な枠数とコンテキスト長を確認する。
+
+```bash
+./llm colab inkling dsh       # Colabとdsh Web UIを起動
+./llm colab inkling codex     # ColabとCodexを起動
+```
+
+両方を同じランタイムにつなぐ場合は、まず `./llm colab inkling start` を実行し、準備完了後に別ターミナルから `./llm colab inkling client` または `./llm colab inkling dsh-client` を実行する。既定のローカルAPIポートは8087、dsh Web UIは3081。1応答の出力上限はCodex・dshともに32,768トークンで、推論も含む。コンテキストの残りが少ない場合、Strataは出力を残りの枠に合わせる。
+
+新しいランタイムごとに、重み・画像用ファイル・トークナイザー（合計約20 GB）をHugging Faceから一時SSDへ直接取得し、固定リビジョンのサイズとSHA-256を照合する。GDriveの `MyDrive/Strata-Inkling-data/` にはビルド済みエンジンをキャッシュする。終了時は `./llm colab inkling stop`。dshの履歴はローカルの `.runtime/inkling/dsh/uncensored/` に保存される。
+
 ## 起動・終了を分ける
 
 ```bash
