@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import tomllib
+import urllib.request
 from types import SimpleNamespace
 import unittest
 from pathlib import Path
@@ -60,6 +61,63 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class ResponsesProxyTests(unittest.TestCase):
+    def test_maya_codex_api_converts_responses_to_chat(self):
+        if not any(path.is_file() for path in session.STRATA_PYTHONS) and \
+                importlib.util.find_spec('jinja2') is None:
+            self.skipTest('Responses adapter needs Jinja2')
+        received = []
+
+        class ChatBackend(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                for chunk in ({'choices': [{'delta': {'content': 'OK'}, 'finish_reason': None}]},
+                              {'choices': [{'delta': {}, 'finish_reason': 'stop'}],
+                               'usage': {'prompt_tokens': 2, 'completion_tokens': 1}}):
+                    self.wfile.write(b'data: ' + json.dumps(chunk).encode() + b'\n\n')
+                self.wfile.write(b'data: [DONE]\n\n')
+
+            def log_message(self, *args):
+                pass
+
+        backend = http.server.ThreadingHTTPServer(('127.0.0.1', 0), ChatBackend)
+        worker = threading.Thread(target=backend.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with session.codex_api(backend.server_port, session.manifest()['variants']['flash']) as port:
+                self.assertNotEqual(port, backend.server_port)
+                body = json.dumps({'model': 'glm-5.3-flash-maya-l', 'input': 'hi'}).encode()
+                request = urllib.request.Request(f'http://127.0.0.1:{port}/v1/responses', body,
+                                                 {'Content-Type': 'application/json'})
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    result = json.load(response)
+                image_body = json.dumps({'model': 'glm-5.3-flash-maya-l', 'input': [
+                    {'role': 'user', 'content': [
+                        {'type': 'input_text', 'text': 'describe'},
+                        {'type': 'input_image', 'image_url': 'data:image/png;base64,AAAA'}]}]}).encode()
+                image_request = urllib.request.Request(f'http://127.0.0.1:{port}/v1/responses', image_body,
+                                                       {'Content-Type': 'application/json'})
+                with urllib.request.urlopen(image_request, timeout=10) as response:
+                    self.assertEqual(json.load(response)['status'], 'completed')
+            self.assertEqual(result['status'], 'completed')
+            self.assertEqual(result['output'][0]['content'][0]['text'], 'OK')
+            self.assertEqual(received[0][0], '/v1/chat/completions')
+            self.assertTrue(received[0][1]['stream'])
+            self.assertEqual(received[1][1]['messages'][0]['content'][1],
+                             {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}})
+        finally:
+            backend.shutdown()
+            backend.server_close()
+            worker.join()
+
+    def test_llama_codex_api_stays_on_server_port(self):
+        with session.codex_api(8086, session.manifest()['variants']['full']) as port:
+            self.assertEqual(port, 8086)
 
 
 class DownloadTests(unittest.TestCase):
@@ -208,6 +266,19 @@ class CacheOptionTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_catalog_advertises_images_only_for_flash_variants(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(session, 'STATE', Path(directory)), \
+             patch.object(session.subprocess, 'run',
+                          return_value=SimpleNamespace(stdout=json.dumps({
+                              'models': [{'slug': 'gpt-6.1-sol', 'base_instructions': 'instructions',
+                                          'model_messages': None}]}))):
+            for name, profile in session.manifest()['variants'].items():
+                catalog = json.loads(session.catalog(profile['default_context'], profile).read_text())['models'][0]
+                expected = ['text', 'image'] if name != 'full' else ['text']
+                self.assertEqual(catalog['input_modalities'], expected)
+                self.assertEqual(catalog['supports_image_detail_original'], name != 'full')
+
     def test_variants_are_declared_once_each_with_their_own_shard_folder(self):
         manifest = session.manifest()
         self.assertEqual(set(manifest['variants']), {'flash', 'flash-uncensored', 'full'})
@@ -221,10 +292,12 @@ class ManifestTests(unittest.TestCase):
             # iq_pack.py and llama-server both resolve sibling shards by name in the same folder,
             # so shards of different models must never share a directory.
             folders.add(destinations[0].rsplit('/', 1)[0])
-            self.assertEqual({item['destination'].rsplit('/', 1)[0] for item in profile['files']},
+            shards = [item for item in profile['files'] if item['destination'] != profile.get('vision', {}).get('mmproj')
+                      and item['destination'] != profile.get('vision', {}).get('vocab')]
+            self.assertEqual({item['destination'].rsplit('/', 1)[0] for item in shards},
                              {destinations[0].rsplit('/', 1)[0]}, name)
             for item in profile['files']:
-                self.assertGreater(item['size'], 1024 ** 3)
+                self.assertGreater(item['size'], 1024 ** 3 if item in shards else 1024 ** 2)
                 self.assertEqual(len(item['sha256']), 64)
                 self.assertTrue(item['revision'])
         self.assertEqual(len(folders), 3)
@@ -236,7 +309,9 @@ class ManifestTests(unittest.TestCase):
             first = profile['llama']['first_shard']
             self.assertIn(first, [item['destination'] for item in profile['files']])
             # llama-server loads a split model from its first shard and finds the rest by name.
-            self.assertTrue(first.endswith(f'-00001-of-{len(profile["files"]):05d}.gguf'), first)
+            shard_count = sum(item['destination'].endswith('.gguf') and '-of-' in item['destination']
+                              for item in profile['files'])
+            self.assertTrue(first.endswith(f'-00001-of-{shard_count:05d}.gguf'), first)
             for flag in ('-cmoe', '-ngl'):
                 self.assertIn(flag, profile['llama']['args'], f'{name} needs {flag}: the weights exceed 80GB VRAM')
             self.assertIn('--jinja', profile['llama']['args'])
@@ -251,6 +326,20 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(item['source'].rsplit('/', 1)[-1], item['destination'].rsplit('/', 1)[-1])
         self.assertEqual(profile['maya']['env']['STRATA_GLM_RAM_RESIDENT'], '1')
         self.assertGreaterEqual(int(profile['maya']['env']['STRATA_GLM_RAM_HEADROOM_GB']), 16)
+
+    def test_flash_vision_files_are_pinned_and_full_remains_text_only(self):
+        profiles = session.manifest()['variants']
+        for name in ('flash', 'flash-uncensored'):
+            profile = profiles[name]
+            mmproj = profile['vision']['mmproj']
+            file = next(item for item in profile['files'] if item['destination'] == mmproj)
+            self.assertEqual(file['fetch'], 'huggingface')
+            self.assertEqual(len(file['sha256']), 64)
+            self.assertGreater(file['size'], 1_000_000_000)
+        flash = profiles['flash']
+        self.assertNotIn('no_vision', flash['maya'])
+        self.assertIn(flash['vision']['vocab'], [item['destination'] for item in flash['files']])
+        self.assertNotIn('vision', profiles['full'])
 
     def test_engines_are_pinned_to_commits(self):
         manifest = session.manifest()
@@ -272,8 +361,16 @@ class ManifestTests(unittest.TestCase):
 
     def test_context_options_are_per_variant(self):
         _, flash = session.select_variant('flash')
+        _, uncensored = session.select_variant('flash-uncensored')
         _, full = session.select_variant('full')
         self.assertEqual(session.select_context(flash, None), 131072)
+        for profile in (flash, uncensored):
+            self.assertEqual(session.select_context(profile, 262144), 262144)
+            self.assertEqual(remote.select_context(profile, 262144), 262144)
+            command = session.codex_command(8086, 262144, [], profile)
+            settings = tomllib.loads('\n'.join(command[i + 1] for i, arg in enumerate(command) if arg == '-c'))
+            self.assertEqual(settings['model_context_window'], 262144)
+            self.assertEqual(settings['model_auto_compact_token_limit'], 196608)
         self.assertEqual(session.select_context(full, None), 65536)
         self.assertEqual(session.select_context(full, 32768), 32768)
         # 131072 fits the Flash KV budget but is not offered for the full model.
@@ -404,6 +501,24 @@ class EngineCacheTests(unittest.TestCase):
         self.data.mkdir()
         self.manifest = session.manifest()
 
+    def maya_vision_fixture(self, source):
+        profile = self.manifest['variants']['flash']
+        runtime = self.data.parent / 'model-data'
+        mmproj = runtime / profile['vision']['mmproj']
+        vocab = runtime / profile['vision']['vocab']
+        for path in (mmproj, vocab):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'vision')
+        encoder = source / 'build-vision/bin/strata-vision'
+        encoder.parent.mkdir(parents=True, exist_ok=True)
+        encoder.write_bytes(b'encoder')
+        (source / 'build-vision/MAYA-BUILD.json').write_text('{"archs": [80]}')
+        config = source / 'maya-maya-l.json'
+        config.write_text(json.dumps({'model_name': 'glm-5.3-flash',
+                                      'vision': {'exe': str(encoder), 'mmproj': str(mmproj),
+                                                 'model': str(vocab), 'gpu': True}}))
+        return encoder
+
     def test_cached_llama_server_skips_the_build(self):
         cached = self.data / 'engines' / 'llama-sig' / 'llama-server'
         cached.parent.mkdir(parents=True)
@@ -449,7 +564,7 @@ class EngineCacheTests(unittest.TestCase):
             (source / 'build').mkdir(parents=True)
             (source / 'build' / 'strata').write_bytes(b'engine')
             (source / 'build' / 'MAYA-BUILD.json').write_text('{"archs": [80]}')
-            (source / 'maya-maya-l.json').write_text(json.dumps({'model_name': 'glm-5.3-flash'}))
+            self.maya_vision_fixture(source)
             cached = self.data / 'engines' / 'maya-sig'
             with patch.object(remote, 'WORK', Path(work)), \
                  patch.object(remote, 'source_tree', side_effect=lambda repo, commit, dest: dest.mkdir(parents=True, exist_ok=True)), \
@@ -458,31 +573,38 @@ class EngineCacheTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()):
                 python, root, config = remote.maya_setup(self.manifest, self.manifest['variants']['flash'],
                                                          self.data, self.data.parent / 'model-data',
-                                                         131072, 18081, 'sig')
+                                                         262144, 18081, 'sig')
             self.assertEqual((cached / 'strata').read_bytes(), b'engine')
             command = [str(part) for part in run.call_args_list[-1].args]
             self.assertIn('--yes', command)
             self.assertIn('--no-start', command)
-            self.assertIn('--no-vision', command)
+            self.assertNotIn('--no-vision', command)
             self.assertIn('--model', command)
             self.assertEqual(command[command.index('--model') + 1], 'Maya-L')
             self.assertEqual(command[command.index('--models-dir') + 1],
                              str(self.data.parent / 'model-data' / 'models'))
-            self.assertEqual(command[command.index('--context') + 1], '131072')
+            self.assertEqual(command[command.index('--context') + 1], '262144')
             self.assertIn('--env', command)
             self.assertEqual(command[command.index('--env') + 1], 'STRATA_GLM_RAM_RESIDENT=1')
             # Maya reports its own MODEL_NAME; the config carries ours so /props matches the catalog.
             self.assertEqual(json.loads(config.read_text())['model_name'], 'glm-5.3-flash-maya-l')
+            self.assertEqual((cached / 'vision/strata-vision').read_bytes(), b'encoder')
 
     def test_cached_maya_engine_is_restored_before_the_setup_runs(self):
         with tempfile.TemporaryDirectory() as work:
             source = Path(work) / 'project-maya'
             source.mkdir()
-            (source / 'maya-maya-l.json').write_text(json.dumps({'model_name': 'glm-5.3-flash'}))
+            self.maya_vision_fixture(source)
+            (source / 'build-vision/bin/strata-vision').unlink()
+            (source / 'build-vision/MAYA-BUILD.json').unlink()
             cached = self.data / 'engines' / 'maya-sig'
             cached.mkdir(parents=True)
             (cached / 'strata').write_bytes(b'engine')
             (cached / 'MAYA-BUILD.json').write_text('{"archs": [80]}')
+            vision_cache = cached / 'vision'
+            vision_cache.mkdir()
+            (vision_cache / 'strata-vision').write_bytes(b'cached-encoder')
+            (vision_cache / 'MAYA-BUILD.json').write_text('{"archs": [80]}')
             with patch.object(remote, 'WORK', Path(work)), \
                  patch.object(remote, 'source_tree', side_effect=lambda repo, commit, dest: dest.mkdir(parents=True, exist_ok=True)), \
                  patch.object(remote, 'ensure_venv', return_value=Path('/venv/bin/python')), \
@@ -492,7 +614,22 @@ class EngineCacheTests(unittest.TestCase):
                                    self.data.parent / 'model-data', 65536, 18081, 'sig')
             self.assertIn('Cached A100 Maya engine:', output.getvalue())
             self.assertEqual((source / 'build' / 'strata').read_bytes(), b'engine')
+            self.assertEqual((source / 'build-vision/bin/strata-vision').read_bytes(), b'cached-encoder')
+            self.assertIn('Cached A100 Maya vision encoder:', output.getvalue())
             self.assertIn('Cached A100 Maya engine for the next run:', output.getvalue())
+
+    def test_maya_refuses_missing_vision_configuration(self):
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / 'project-maya'
+            source.mkdir()
+            (source / 'maya-maya-l.json').write_text(json.dumps({'model_name': 'glm-5.3-flash'}))
+            with patch.object(remote, 'WORK', Path(work)), \
+                 patch.object(remote, 'source_tree', side_effect=lambda repo, commit, dest: dest.mkdir(parents=True, exist_ok=True)), \
+                 patch.object(remote, 'ensure_venv', return_value=Path('/venv/bin/python')), \
+                 patch.object(remote, 'run'), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'vision setup is incomplete'):
+                    remote.maya_setup(self.manifest, self.manifest['variants']['flash'], self.data,
+                                      self.data.parent / 'model-data', 65536, 18081, 'sig')
 
     def run_main(self, variant, work, extra=()):
         calls = []
@@ -544,7 +681,15 @@ class EngineCacheTests(unittest.TestCase):
         self.assertEqual(argv[argv.index('--port') + 1], '18081')
         self.assertIn('--log-disable', argv)
         self.assertIn('--metrics', argv)
-        self.assertEqual(len(direct.call_args_list), 4)
+        self.assertEqual(len(direct.call_args_list), len(self.manifest['variants']['full']['files']))
+        self.assertNotIn('--mmproj', argv)
+
+    def test_flash_uncensored_starts_with_its_vision_projector(self):
+        with tempfile.TemporaryDirectory() as work:
+            argv, direct, _ = self.run_main('flash-uncensored', work)
+        projector = self.manifest['variants']['flash-uncensored']['vision']['mmproj']
+        self.assertEqual(argv[argv.index('--mmproj') + 1], str(Path(work) / 'model-data' / projector))
+        self.assertEqual(len(direct.call_args_list), len(self.manifest['variants']['flash-uncensored']['files']))
 
     def test_maya_variant_starts_from_the_generated_config(self):
         with tempfile.TemporaryDirectory() as work:
@@ -556,7 +701,7 @@ class EngineCacheTests(unittest.TestCase):
         self.assertEqual(argv[argv.index('--port') + 1], '18081')
         # Maya resolves its own relative paths, so the server starts from its own tree.
         self.assertEqual(chdirs, [Path('/maya')])
-        self.assertEqual(len(direct.call_args_list), 4)
+        self.assertEqual(len(direct.call_args_list), len(self.manifest['variants']['flash']['files']))
 
     def test_llama_variant_reads_the_shards_downloaded_onto_the_ssd(self):
         with tempfile.TemporaryDirectory() as work:

@@ -668,6 +668,14 @@ def maya_setup(manifest, profile, data, runtime_data, context, port, signature):
         shutil.copy2(cached / 'MAYA-BUILD.json', build / 'MAYA-BUILD.json')
         (build / 'strata').chmod(0o755)
         print('Cached A100 Maya engine:', cached, flush=True)
+    vision_build = source / 'build-vision'
+    vision_cache = cached / 'vision'
+    if profile.get('vision') and (vision_cache / 'strata-vision').is_file() and (vision_cache / 'MAYA-BUILD.json').is_file():
+        (vision_build / 'bin').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(vision_cache / 'strata-vision', vision_build / 'bin/strata-vision')
+        shutil.copy2(vision_cache / 'MAYA-BUILD.json', vision_build / 'MAYA-BUILD.json')
+        (vision_build / 'bin/strata-vision').chmod(0o755)
+        print('Cached A100 Maya vision encoder:', vision_cache, flush=True)
     env = os.environ.copy()
     env['PATH'] = str(python.parent) + os.pathsep + env['PATH']
     maya = profile['maya']
@@ -685,8 +693,21 @@ def maya_setup(manifest, profile, data, runtime_data, context, port, signature):
         shutil.copy2(build / 'strata', cached / 'strata')
         shutil.copy2(build / 'MAYA-BUILD.json', cached / 'MAYA-BUILD.json')
         print('Cached A100 Maya engine for the next run:', cached, flush=True)
+    if profile.get('vision') and (vision_build / 'bin/strata-vision').is_file() and (vision_build / 'MAYA-BUILD.json').is_file():
+        vision_cache.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(vision_build / 'bin/strata-vision', vision_cache / 'strata-vision')
+        shutil.copy2(vision_build / 'MAYA-BUILD.json', vision_cache / 'MAYA-BUILD.json')
+        print('Cached A100 Maya vision encoder for the next run:', vision_cache, flush=True)
     config = maya_config_path(source)
     settings = json.loads(config.read_text())
+    if profile.get('vision'):
+        vision = settings.get('vision')
+        expected = runtime_data / profile['vision']['mmproj']
+        vocab = runtime_data / profile['vision']['vocab']
+        if (not isinstance(vision, dict) or not Path(vision.get('exe', '')).is_file()
+                or Path(vision.get('mmproj', '')) != expected or not expected.is_file()
+                or Path(vision.get('model', '')) != vocab or not vocab.is_file()):
+            raise RuntimeError('Maya vision setup is incomplete; refusing to advertise image support.')
     # Maya reports its own MODEL_NAME for every build; the Codex catalog and the health probe use ours.
     settings['model_name'] = profile['model']
     settings.update(log='/dev/null', api_monitor=False, open_browser=False)
@@ -766,6 +787,8 @@ def main():
     argv = [str(binary), '-m', str(runtime_data / profile['llama']['first_shard']), '-c', context,
             '--host', '127.0.0.1', '--port', port, '--alias', profile['model'], *profile['llama']['args'],
             '--log-disable', '--metrics']
+    if profile.get('vision'):
+        argv.extend(['--mmproj', str(runtime_data / profile['vision']['mmproj'])])
     print(f'Starting llama.cpp {variant} from the runtime SSD, localhost:{port}, context {context}', flush=True)
     serve_private(argv, WORK / 'llama.cpp')
 

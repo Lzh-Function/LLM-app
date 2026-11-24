@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import contextlib
 import fcntl
+import importlib.util
 import json
 import os
+import select
 import selectors
 import shlex
 import shutil
@@ -24,6 +27,7 @@ ROOT = HERE.parents[1]
 LLM_COMMAND = ROOT / 'llm'
 STATE = HERE / '.runtime'
 SESSION = 'glm53-a100'
+STRATA_PYTHONS = (ROOT / 'strata/terminal/.venv/bin/python', ROOT / 'strata/.venv/bin/python')
 # The token stays outside the repository and outside Drive; only its bytes travel to the scratch SSD.
 HF_TOKEN_FILE = Path.home() / '.config' / 'hf' / 'token'
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -169,8 +173,9 @@ def catalog(context, profile):
     model.update({key: standard[key] for key in ('base_instructions', 'model_messages')})
     model.update(slug=profile['model'], display_name=profile['display_name'],
                  description='GLM-5.3 on Colab A100, Google Drive weights.',
-                 context_window=context, max_context_window=context, input_modalities=['text'],
-                 supports_image_detail_original=False)
+                 context_window=context, max_context_window=context,
+                 input_modalities=['text', 'image'] if profile.get('vision') else ['text'],
+                 supports_image_detail_original=bool(profile.get('vision')))
     path = STATE / 'models.json'
     path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     return path
@@ -204,6 +209,31 @@ def codex_command(port, context, arguments, profile):
     for key, value in settings.items():
         command += ['-c', key + '=' + json.dumps(value, ensure_ascii=False)]
     return command + list(arguments)
+
+
+@contextlib.contextmanager
+def codex_api(port, profile):
+    """Expose Responses locally for Maya, whose pinned server only speaks Chat Completions."""
+    if profile['engine'] != 'maya':
+        yield port
+        return
+    python = (sys.executable if importlib.util.find_spec('jinja2') else
+              next((path for path in STRATA_PYTHONS if os.access(path, os.X_OK)), None))
+    if python is None:
+        raise RuntimeError('Maya Responses変換にJinja2が必要です。strata/terminal/.venvをセットアップしてください。')
+    child = subprocess.Popen([python, str(HERE / 'responses_proxy.py'), str(port)],
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        ready, _, _ = select.select([child.stdout], [], [], 10)
+        line = child.stdout.readline().strip() if ready else ''
+        if not line.isdecimal() or child.poll() is not None:
+            raise RuntimeError('Maya Responses変換器を起動できませんでした。')
+        yield int(line)
+    finally:
+        if child.poll() is None:
+            child.terminate()
+        child.wait(timeout=5)
+        child.stdout.close()
 
 
 class CommandTimeout(RuntimeError):
@@ -751,7 +781,8 @@ def main():
         context = info['max_context']
         catalog(context, profile)
         say('接続先の変種: ' + running)
-        return subprocess.call(codex_command(args.port, context, extra, profile))
+        with codex_api(args.port, profile) as api_port:
+            return subprocess.call(codex_command(api_port, context, extra, profile))
     lock = (STATE / 'session.lock').open('a+')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -779,21 +810,23 @@ def main():
         if args.command == 'prepare':
             say('GDriveを同期してruntimeを停止します。')
             return 0
-        child = None
-        if args.command == 'codex':
-            child = subprocess.Popen(codex_command(args.port, args.context, extra, session.profile))
-            session.children.append(child)
-        else:
-            say(f'このターミナルは起動したまま使います。Ctrl+C または別ターミナルの {LLM_COMMAND} colab glm stop で終了。')
-            say(f'Codex: {LLM_COMMAND} colab glm client -- [Codex arguments]')
-            say(f'起動した変種: {session.variant} ({session.profile["model"]}, context {args.context})')
-        while True:
-            if session.master.poll() is not None:
-                raise RuntimeError('SSH tunnel closed; stopping runtime.')
-            if child and child.poll() is not None:
-                result = child.returncode
-                break
-            time.sleep(1)
+        api = codex_api(args.port, session.profile) if args.command == 'codex' else contextlib.nullcontext(args.port)
+        with api as api_port:
+            child = None
+            if args.command == 'codex':
+                child = subprocess.Popen(codex_command(api_port, args.context, extra, session.profile))
+                session.children.append(child)
+            else:
+                say(f'このターミナルは起動したまま使います。Ctrl+C または別ターミナルの {LLM_COMMAND} colab glm stop で終了。')
+                say(f'Codex: {LLM_COMMAND} colab glm client -- [Codex arguments]')
+                say(f'起動した変種: {session.variant} ({session.profile["model"]}, context {args.context})')
+            while True:
+                if session.master.poll() is not None:
+                    raise RuntimeError('SSH tunnel closed; stopping runtime.')
+                if child and child.poll() is not None:
+                    result = child.returncode
+                    break
+                time.sleep(1)
     except KeyboardInterrupt:
         say('終了要求または時間上限により停止します。')
         result = 130

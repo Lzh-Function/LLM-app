@@ -22,14 +22,20 @@ ColabのJupyterが使う8080番との競合を避け、ビルド・取得より�
 
 | variant | 配布 | 量子化 | 重み | エンジン | context |
 | --- | --- | --- | ---: | --- | ---: |
-| `flash` | [peasantsmith/GLM-5.3-Flash-Maya-GGUF](https://huggingface.co/peasantsmith/GLM-5.3-Flash-Maya-GGUF) `Maya-L` | gate/up IQ3_S・down IQ4_XS・一部Q5_K | 156.32GB / 145.58GiB（4分割） | Project Maya 1.1.1 | 32768 / 65536 / **131072** |
-| `flash-uncensored` | [BoldingBuilds/orcarouter_GLM-5.3-Flash-Uncensored-GGUF](https://huggingface.co/BoldingBuilds/orcarouter_GLM-5.3-Flash-Uncensored-GGUF) `IQ3_XXS` | IQ3_XXS | 134.31GB / 125.08GiB（3分割） | llama.cpp | 32768 / 65536 / **131072** |
-| `full` | [autotrust/GLM-5.3-GGUF-DGX-Spark](https://huggingface.co/autotrust/GLM-5.3-GGUF-DGX-Spark) `SLIM-E192` | routed experts IQ2_XXS、256→192 expert | 160.76GB / 149.72GiB（4分割） | llama.cpp | **32768 / 65536** |
+| `flash` | [peasantsmith/GLM-5.3-Flash-Maya-GGUF](https://huggingface.co/peasantsmith/GLM-5.3-Flash-Maya-GGUF) `Maya-L` | gate/up IQ3_S・down IQ4_XS・一部Q5_K | 156.32GB / 145.58GiB（4分割） | Project Maya 1.1.1 | 32768 / 65536 / **131072** / 262144 |
+| `flash-uncensored` | [BoldingBuilds/orcarouter_GLM-5.3-Flash-Uncensored-GGUF](https://huggingface.co/BoldingBuilds/orcarouter_GLM-5.3-Flash-Uncensored-GGUF) `IQ3_XXS` | IQ3_XXS | 134.31GB / 125.08GiB（3分割） | llama.cpp | 32768 / 65536 / **131072** / 262144 |
+| `full` | [autotrust/GLM-5.3-GGUF-DGX-Spark](https://huggingface.co/autotrust/GLM-5.3-GGUF-DGX-Spark) `SLIM-E192` | routed experts IQ2_XXS、256→192 expert | 160.76GB / 149.72GiB（4分割） | llama.cpp | 32768 / **65536** |
 
-`--context` の選択肢は変種ごとに `manifest.json` が持つ。既定は上の太字。
+`flash`と`flash-uncensored`はCodexの`view_image`で画像を読める。`full`は画像用ファイルが配布されていないためテキスト専用。`--context` の選択肢は変種ごとに `manifest.json` が持つ。既定は上の太字。
+Flash系の262144は明示指定のみ。Mayaの固定版は対話式メニューが131072までだが、`--context 262144` の明示指定は受け付ける。現在のA100上で動くMayaは学習上限1048576と、131072時のKV cache 1.13GBを報告したため、262144時は約2.26GBと見込む。262144での実ロード・長文推論速度は未測定。Codexの自動圧縮開始は設定上196608トークン（contextの75%）。既存runtimeのcontextは`client --context`では変更されず、次回の`start`/`codex`で指定する。
+
+```bash
+./llm colab glm codex --variant flash --context 262144
+./llm colab glm start --variant flash-uncensored --context 262144
+```
 Codexのモデル名は `glm-5.3-flash-maya-l` / `glm-5.3-flash-uncensored-iq3_xxs` / `glm-5.3-slim-e192`。
 **同時起動はできない。** 重みの合計がRAM+VRAM（246.44GiB）を超えるため、1runtimeで1変種だけ。
-切り替えは `stop` → 別の `--variant` で `start`。既にダウンロード済みの変種の再取得はない。
+切り替えは `stop` → 別の `--variant` で `start`。重みはruntimeの一時SSDへ置くため、新しいruntimeでは再取得する。
 `client` は起動中の変種をAPI応答から判定して接続するため、`client --variant` は起動中の変種と違うと失敗する。
 
 ## 初回に必要な操作
@@ -45,7 +51,7 @@ cd /workspace/LLM
 ```
 
 この1コマンドが runtime作成→GDriveマウント・認証→ソース取得・**エンジンビルド（sm_80）**→GGUF取得（SSDへ直接・SHA-256は転送中に検証）→（Mayaは）pack生成→サーバー起動→Codex起動を行う。
-`flash` の初回は Maya のエンジンコンパイルと pack 生成（全テンソルのインデックスと小さなfloat重み・tokenizerで1〜2GB。expertはGGUFに残る）が加わり、`flash-uncensored`／`full` は llama-server のビルドになる。
+`flash` の初回は Maya のエンジンと画像エンコーダーのコンパイル、pack 生成（全テンソルのインデックスと小さなfloat重み・tokenizerで1〜2GB。expertはGGUFに残る）が加わり、`flash-uncensored`／`full` は llama-server のビルドになる。
 初回準備の待機上限は既定240分、runtime全体の上限は6時間。必要なら `--startup-minutes 300 --max-hours 8` で変える。
 **Codexを終了するとSSH接続とモデルを終了し、GDriveの同期完了を待ってから `colab stop -s glm53-a100` を実行する。**
 同期待ちはColabの `flush_and_unmount()` と同じ最大24時間（`--flush-minutes` で変更可）。同期が終われば直ちに停止する。上限やエラーで同期を確認できなければruntimeを残す。同期待ち中はA100の利用時間を消費する。
@@ -59,7 +65,7 @@ MyDrive/GLM53-data/
 ├── models/Maya-L/pack/       Mayaが生成したpack（index.txt・dense.bin・tokenizer）
 └── engines/
     ├── llama-<sig>/llama-server
-    ├── maya-<sig>/{strata, MAYA-BUILD.json}
+    ├── maya-<sig>/{strata, MAYA-BUILD.json, vision/{strata-vision, MAYA-BUILD.json}}
     └── maya-packs.json       「Mayaのビルド + context」からpackの保存先を引く索引
 ```
 
@@ -80,7 +86,7 @@ MyDrive/GLM53-data/
 
 - `--repack` は無い。Mayaは `models/Maya-L/pack/native_experts.txt` が同じGGUFを指し、`index.txt`・`dense.bin`・tokenizerが揃っていればpackを作り直さない。
 - `<sig>` は「エンジン種別 + 固定commit + nvccのパスとバージョン + libc + CPU flags」のSHA-256先頭20桁。これらの条件が変わると再ビルドになる。
-- 復元した Maya の `build/strata` と `MAYA-BUILD.json` は、Maya自身のstamp検査を通るため、一致すればコンパイルを飛ばす。
+- 復元した Maya の `build/strata` と `MAYA-BUILD.json`、画像エンコーダーの`build-vision/bin/strata-vision`とstampは、Maya自身の検査を通るため、一致すればコンパイルを飛ばす。
 - ソース（llama.cpp、project-maya、Mayaが使うllama.cpp）と `.venv` はColabの一時ディスクに置く。runtimeごとに作り直す。
 
 ## モデル本体のHugging Face直接ダウンロード
@@ -166,7 +172,7 @@ curl http://127.0.0.1:8086/v1/responses \
 colab stop -s glm53-a100
 ```
 
-`/v1/responses` はMaya・llama.cppの両方が本体で提供する。変換層は置いていない。
+`flash` の固定版Mayaは `/v1/chat/completions` を提供し、`/v1/responses` は提供しない。`codex` と `client` はローカルのResponses変換器を自動起動してMayaへ接続する。変換器にはJinja2が必要。システムPythonにない場合は `strata/terminal/.venv` または旧 `strata/.venv` を使う。他の2変種はサーバー本体の `/v1/responses` に直接接続する。上記の直接 `curl` は `full` / `flash-uncensored` だけで使える。
 `start`のターミナルでCtrl+Cを押しても、GDrive同期待ちを経てruntimeをstopする。
 `client`の終了だけでは共有runtimeを止めないため、最後に `stop` する。`codex`モードではCodex終了時に自動でstopする。
 起動失敗、SSH切断、SIGTERM/SIGHUP、時間上限でも、マウント済みなら同期を確認してから停止する。同期に失敗した場合は未同期データを保護するためruntimeを残し、`stop` で再試行できる。
@@ -197,7 +203,7 @@ Drive認証後のruntime再接続・作業ディレクトリ準備は、1回最�
 - Project Maya v1.1.1 commit `eb9b7ec88d6f7802f15b218b551550f749c7a94a`、llama.cpp commit `efe3626b119ff81033e309c3ba07a770bef2c546`、Mayaが使うllama.cpp commit `3cf03257f219afbe7334045ff7c6a06ac68c627d` を固定。
 - llama-serverのCMake設定は `LLAMA_BUILD_COMMON=ON`・`LLAMA_BUILD_TOOLS=ON`・`LLAMA_BUILD_SERVER=ON`。固定したllama.cppでは `tools/server` がこの条件の下にあるため、TOOLSをOFFにすると `llama-server` の対象が生成されない。テスト・examples・unified app・Web UIはOFFで、ビルド対象は `llama-server` に絞る。
 - GGUFはrevision・サイズ・SHA-256で固定。分割GGUFは最初のshardを `-m` に渡し、兄弟shardは同じフォルダから読む。
-- `flash` は `STRATA_GLM_RAM_RESIDENT=1 STRATA_GLM_KV_INT8=1 STRATA_GLM_RAM_HEADROOM_GB=16`、draftingはモデル自身のMTP block、`--no-vision` で画像エンコーダー（mmproj）の取得とビルドを省略。
+- `flash` は `STRATA_GLM_RAM_RESIDENT=1 STRATA_GLM_KV_INT8=1 STRATA_GLM_RAM_HEADROOM_GB=16`、draftingはモデル自身のMTP block。画像用mmproj・vocabをSSDに取得し、MayaがCUDA版`strata-vision`をビルドする。`flash-uncensored`はllama-serverへ`--mmproj`を渡す。
 - llama.cppの変種は `-ngl 99 -cmoe --moe-cache-mib <32768|16384> -fa on -np 1 --jinja --temp 0.7 --min-p 0.05`。重みがVRAM 79.39GiBを超えるため、expertはRAMに置いてGPUキャッシュで補う。
 - `full`（SLIM-E192）はMTPテンソルを持たないため、speculative decodeは使わない。
 - 変種ごとの `model` 名・エンジン・context選択肢・ファイル一覧は `manifest.json` の `variants` に置き、`default_variant` が既定になる。
@@ -246,11 +252,11 @@ Googleの管理基盤や独立した別プロセスまで含めた保存ゼロ�
 モデル相当ファイルの読み取り専用mmap、ディスクへの作成・上書きの拒否、RAM一時ファイルの読み書き、継承したディスクログFDの閉鎖、子exec後のcapabilitiesゼロを確認し、検証runtimeを停止した。GDriveとGPUモデル本体はこの検証で使っていない。
 固定revisionのMayaを使うローカルCPUモックでは、実Landlock・capabilities制限・ログFD閉鎖を適用してChat Completions APIの往復を確認した。
 ローカル環境はswap有効かつ `/dev/shm` が読み取り専用のため、このモック確認だけはホストの事前検査と一時領域を差し替えた。本番ランチャーに迂回オプションはない。
-この確認で、固定revisionのMayaサーバーは `/v1/responses` に404を返す既存の互換性問題も判明した。今回の保存抑制とは別に、MayaへCodexを接続するにはResponses変換などの対応が必要。
+この確認で、固定revisionのMayaサーバーは `/v1/responses` に404を返す互換性問題も判明した。現在はローカルのResponses変換器を通してCodexを接続する。
 
 ## 実装の確認状況
 
-`python3 codex/colab-glm/test_framework.py` で107件が通過。
+`python3 codex/colab-glm/test_framework.py` で109件が通過。
 再開ダウンロード、SHA-256不一致、変更済みキャッシュ、Drive保存制約、空き容量、ポート競合、A100/RAMの検査、
 変種とcontextの選択（未知の値をビルド・取得前に拒否）、エンジンキャッシュキーの分離、
 llama-serverのsm_80ビルドとDriveキャッシュの復元・保存、Mayaのengine restore/saveとconfigの `model_name` 上書き、

@@ -67,7 +67,7 @@ SLIM-E192はMTPブロックごと落ちている。llama.cpp側でspeculative de
 
 ## コンテキスト長のスイートスポット
 
-Flashは **131072**。KV cacheが1.13〜1.78GiBしか食わず、Mayaの選択肢（`CONTEXTS = [8192, 32768, 65536, 131072]`）の上限がここ。モデル仕様は1,048,576だが、1Mをこのruntimeで快適に常駐できるとは扱わない。Codexのツール結果が積み上がるので、65536では途中で切り詰めやすい。
+Flashは **131072** を既定とし、**262144** も明示的に選べる。固定版Mayaの対話式メニューは131072までだが、`--context` の数値指定にはこの上限を適用しない。稼働中のA100でMayaが報告したKV cacheは131072時1.13GB（int8）なので、262144時は約2.26GBと推定する。モデルの学習上限は1,048,576。262144での実ロード・長文推論は未検証のため既定は変えない。
 
 通常版は **65536** を既定にする。KV 4.8GiBで、prefill bufferとcompute bufferの余裕を残せる。131072（KV 9.6GiB）も容量的には狙えるが、まず65536で速度・安定を確認してから上げる。
 
@@ -85,15 +85,15 @@ Flashは **131072**。KV cacheが1.13〜1.78GiBしか食わず、Mayaの選択�
 
 ```bash
 STRATA_GLM_RAM_RESIDENT=1 STRATA_GLM_KV_INT8=1 STRATA_GLM_RAM_HEADROOM_GB=16 \
-  python3 maya.py --yes --model Maya-L --context 131072 --no-vision \
-  --models-dir /content/drive/MyDrive/GLM53-data/models --port 18081 --host 127.0.0.1
+  python3 maya.py --yes --model Maya-L --context 131072 \
+  --models-dir /content/glm53-a100/model-data/models --port 18081 --host 127.0.0.1
 ```
 
 - `STRATA_GLM_RAM_RESIDENT=1` はVRAMに載らない全expertをRAM tierに置き、収まらなければ起動に失敗する設定。推論中にディスク／Driveへexpertを読みに行かない構成にできる。[SETTINGS.md](https://github.com/mw00/project-maya/blob/eb9b7ec88d6f7802f15b218b551550f749c7a94a/docs/SETTINGS.md)
 - `STRATA_GLM_RAM_HEADROOM_GB` の既定は6GB。ColabはOS・SSHトンネル・CUDA host側が同じRAMを共有するので16GBへ上げる。RAM tierはピン留めでスワップできない。
 - `STRATA_GLM_PROMOTE_MIN=6` は RAM_RESIDENT と組み合わせた設定で、1回のrouteでしか使わないexpertをVRAMへ昇格させる churn を止めた例（4090 D + 128GBでdecode 1.9倍）がある。A100では未検証なので、既定で入れず比較して決める。
 - drafting は既定が `--draft mtp`。`dflash2` は A100以上で単一GPU +19% の報告があるが **CC BY-NC-ND** なので、配布物としてDriveに置く場合はライセンスを確認する。
-- `--no-vision` で画像エンコーダー（mmproj 1.14GB）とビルドを省略。
+- `flash`のCodex接続で画像を読むため、Mayaの画像エンコーダー（mmprojとvocab、計約1.14GB）を使用する。実行環境では固定revisionとSHA-256で検証したファイルを先にSSDへ取得する。
 
 ### llama.cpp（`flash-uncensored`・`full`）
 
@@ -101,11 +101,12 @@ STRATA_GLM_RAM_RESIDENT=1 STRATA_GLM_KV_INT8=1 STRATA_GLM_RAM_HEADROOM_GB=16 \
 
 ```bash
 llama-server -m models/bolding-iq3_xxs/GLM-5.3-Flash-Uncensored-IQ3_XXS-00001-of-00003.gguf \
+  --mmproj models/bolding-iq3_xxs/mmproj-GLM-5.3-Flash-Uncensored-F16.gguf \
   -ngl 99 -cmoe --moe-cache-mib 32768 -fa on -c 131072 -np 1 \
   --host 127.0.0.1 --port 18081 --alias glm-5.3-flash-uncensored-iq3_xxs --jinja
 ```
 
-Codexが使う `/v1/responses` は、llama.cppのserver本体とMayaの `serve/server.py` の両方が既に実装している。変換層は要らない。
+Codexが使う `/v1/responses` はllama.cppのserver本体が実装している。固定revisionのMayaは `/v1/chat/completions` のみなので、`flash` のCodex接続にはローカルのResponses変換器を使う。
 起動完了の判定は、llama.cppが `/health` に status しか返さず model と `n_ctx` を `/props` に置くため、`/health` と `/props` の2つを見る。Mayaは `/health` にも model と max_context を持つ。
 
 `full` は `-c 65536`。MTPテンソルを含む配布ではspeculative decodeが使えるが、フラグ名は導入するllama.cppのビルドで確認する（#29928以降で変更されている）。配布者推奨のサンプリングは `--temp 0.7 --min-p 0.05`。2bit級ではgreedyで長い連鎖ループに入ることがあるため。

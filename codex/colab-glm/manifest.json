@@ -14,13 +14,13 @@
       "contexts": [
         32768,
         65536,
-        131072
+        131072,
+        262144
       ],
       "default_context": 131072,
       "maya": {
         "model": "Maya-L",
         "draft": "mtp",
-        "no_vision": true,
         "env": {
           "STRATA_GLM_RAM_RESIDENT": "1",
           "STRATA_GLM_KV_INT8": "1",
@@ -63,8 +63,30 @@
           "fetch": "huggingface",
           "size": 13338053216,
           "sha256": "1af62cd72de6460c85369d988abbb790d6ec3a97507df51faf9bf32aa2b600d0"
+        },
+        {
+          "repo": "peasantsmith/GLM-5.3-Flash-Maya-GGUF",
+          "revision": "f16ee4ba50d8fd2bb726ea1862ca6ca14ba188da",
+          "source": "vision/mmproj-GLM-5.3-Flash-F16.gguf",
+          "destination": "models/Maya-L/vision/mmproj-GLM-5.3-Flash-F16.gguf",
+          "fetch": "huggingface",
+          "size": 1128046944,
+          "sha256": "3627575df16bd152db0f3fd7e488d270b33f3a9e6c7fa3b1b8ac381faafde882"
+        },
+        {
+          "repo": "peasantsmith/GLM-5.3-Flash-Maya-GGUF",
+          "revision": "f16ee4ba50d8fd2bb726ea1862ca6ca14ba188da",
+          "source": "vision/GLM-5.3-Flash-vocab.gguf",
+          "destination": "models/Maya-L/vision/GLM-5.3-Flash-vocab.gguf",
+          "fetch": "huggingface",
+          "size": 9426880,
+          "sha256": "8f53cb1bd2e631c14ef413e3284735d9e53f3c508d07a6f609e705b487105912"
         }
-      ]
+      ],
+      "vision": {
+        "mmproj": "models/Maya-L/vision/mmproj-GLM-5.3-Flash-F16.gguf",
+        "vocab": "models/Maya-L/vision/GLM-5.3-Flash-vocab.gguf"
+      }
     },
     "flash-uncensored": {
       "model": "glm-5.3-flash-uncensored-iq3_xxs",
@@ -74,7 +96,8 @@
       "contexts": [
         32768,
         65536,
-        131072
+        131072,
+        262144
       ],
       "default_context": 131072,
       "llama": {
@@ -123,8 +146,20 @@
           "fetch": "huggingface",
           "size": 43225116416,
           "sha256": "b94bcd70929d7f4445d3acb6490a801511452214c8cf633fa2d912bef89f2188"
+        },
+        {
+          "repo": "BoldingBuilds/orcarouter_GLM-5.3-Flash-Uncensored-GGUF",
+          "revision": "8a31ca66485373f9d5c002f5400b2aecaff84dfe",
+          "source": "mmproj-GLM-5.3-Flash-Uncensored-F16.gguf",
+          "destination": "models/bolding-iq3_xxs/mmproj-GLM-5.3-Flash-Uncensored-F16.gguf",
+          "fetch": "huggingface",
+          "size": 1128048000,
+          "sha256": "2c112d6d8ba8889871162b608bd961493212a7c46bf42bd191d5c24fa47485c5"
         }
-      ]
+      ],
+      "vision": {
+        "mmproj": "models/bolding-iq3_xxs/mmproj-GLM-5.3-Flash-Uncensored-F16.gguf"
+      }
     },
     "full": {
       "model": "glm-5.3-slim-e192",
