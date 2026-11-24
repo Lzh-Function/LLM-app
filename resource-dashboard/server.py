@@ -30,6 +30,11 @@ ROOT = HERE.parent
 STATIC = HERE / 'static'
 STATE = HERE / '.runtime'
 MAX_BODY = 2 * 1024 * 1024
+COLAB_TARGETS = (
+    ('qwen', 'Qwen', 'strata-qwen', 'colab-qwen/.runtime', 8085),
+    ('glm', 'GLM', 'glm53-a100', 'colab-glm/.runtime', 8086),
+    ('inkling', 'Inkling', 'strata-inkling', 'colab-qwen/.runtime/inkling', 8087),
+)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -91,6 +96,10 @@ def text(value, limit=512):
     return str(value)[:limit] if isinstance(value, (str, int, float)) else None
 
 
+def object_or_empty(value):
+    return value if isinstance(value, dict) else {}
+
+
 def prometheus(raw):
     values = {}
     for line in raw.splitlines():
@@ -102,15 +111,23 @@ def prometheus(raw):
     return values
 
 
-def normalize_model(base, health, metrics, status, props):
+def normalize_model(base, health, metrics, status, props, telemetry=None):
     """Allowlist numeric statistics; no prompts, responses, traces, or raw request records."""
     health = health if isinstance(health, dict) else {}
     status = status if isinstance(status, dict) else {}
     props = props if isinstance(props, dict) else {}
+    telemetry = object_or_empty(telemetry)
+    work = object_or_empty(telemetry.get('work'))
+    rates = object_or_empty(telemetry.get('rates'))
+    reported_model = object_or_empty(telemetry.get('model'))
+    instance = object_or_empty(telemetry.get('instance'))
+    activity = object_or_empty(status.get('activity'))
+    concurrency = object_or_empty(status.get('concurrency'))
     structured = isinstance(metrics, dict) and isinstance(metrics.get('live'), dict)
+    strata_api = structured or health.get('service') == 'strata' or status.get('service') == 'strata'
     engine = metrics.get('engine', {}) if structured else {}
     live = metrics.get('live', {}) if structured else {}
-    totals = metrics.get('totals', {}) if structured else {}
+    totals = metrics.get('totals', {}) if structured else telemetry.get('totals', {})
     engine = engine if isinstance(engine, dict) else {}
     totals = totals if isinstance(totals, dict) else {}
     requests = metrics.get('requests') if structured else None
@@ -121,36 +138,52 @@ def normalize_model(base, health, metrics, status, props):
     settings = props.get('default_generation_settings') or {}
     settings = settings if isinstance(settings, dict) else {}
     model_path = text(props.get('model_path'))
-    name = text(engine.get('model') or health.get('model') or status.get('model') or props.get('model_alias'))
+    name = text(engine.get('model') or health.get('model') or status.get('model')
+                or reported_model.get('id') or props.get('model_alias'))
     name = name or (Path(model_path).name if model_path else '推論サーバー')
-    quant = re.search(r'(?:IQ|Q)\d[A-Z0-9_]*', name + ' ' + (model_path or ''))
-    state = text(live.get('state')) or ('loading' if health.get('status') == 'loading model' else 'idle')
-    loaded = health.get('loaded', status.get('loaded', state not in ('unloaded', 'loading')))
-    result = {'name': name, 'api_url': base, 'engine': 'Strata' if structured else 'llama.cpp / OpenAI互換',
+    quant = re.search(r'\b(?:IQ\d[A-Z0-9_]*|SQ-\d+|Q\d[A-Z0-9_]*)', name + ' ' + (model_path or ''), re.I)
+    active = num(work.get('active', live.get('running', activity.get('in_flight'))))
+    state = text(live.get('state'))
+    if state is None:
+        state = 'loading' if health.get('status') == 'loading model' or instance.get('state') == 'loading' else 'idle'
+        if num(rates.get('answer_tok_s')) is not None and active:
+            state = 'generating'
+        elif num(rates.get('prefill_tok_s')) is not None and active:
+            state = 'reading'
+    loaded = health.get('loaded', status.get('loaded', reported_model.get('loaded', state not in ('unloaded', 'loading'))))
+    if not loaded and state == 'idle':
+        state = 'unloaded'
+    result = {'name': name, 'api_url': base, 'engine': 'Strata' if strata_api else 'llama.cpp / OpenAI互換',
               'version': text(engine.get('version') or status.get('engine')),
               'state': state, 'loaded': bool(loaded),
               'context': num(engine.get('max_context') or health.get('max_context')
-                             or status.get('cache_max_tokens') or settings.get('n_ctx')),
-              'quantization': quant[0] if quant else None,
+                             or status.get('cache_max_tokens') or reported_model.get('context') or settings.get('n_ctx')),
+              'quantization': quant[0].upper() if quant else None,
               'kv': text(engine.get('kv')),
               'mtp': text(engine.get('spec')) if (num(engine.get('spec')) or 0) > 0 else None,
+              'drafting': text(engine.get('drafting')),
+              'slots': num(concurrency.get('serving', work.get('slots_effective', live.get('parallel')))),
+              'slots_requested': num(concurrency.get('requested', work.get('slots_requested'))),
+              'active_requests': active,
+              'max_output_tokens': None,
               'paths': [{'role': 'model', 'path': model_path}] if model_path else [],
               'uptime_s': num(status.get('uptime_s')),
-              'stats': {'tok_s': num(live.get('tok_s')), 'speed_kind': 'rolling' if structured else 'unavailable',
+              'stats': {'tok_s': num(live.get('tok_s', rates.get('answer_tok_s'))),
+                        'speed_kind': 'rolling' if structured or rates else 'unavailable',
                         'mean_tok_s': num(live.get('tok_s_mean')), 'last_tok_s': num(last.get('decode_tok_s')
                                          or timings.get('predicted_per_second')),
-                        'prefill_tok_s': num(live.get('prefill_tok_s_mean')),
+                        'prefill_tok_s': num(live.get('prefill_tok_s_mean', rates.get('prefill_tok_s'))),
                         'last_prefill_tok_s': num(timings.get('prompt_per_second')),
                         'prompt_tokens': num(live.get('prompt_tokens')), 'generated_tokens': num(live.get('generated')),
-                        'elapsed_s': num(live.get('elapsed_s')), 'queued': num(live.get('queued')),
+                        'elapsed_s': num(live.get('elapsed_s')), 'queued': num(live.get('queued', work.get('queued'))),
                         'requests_total': num(totals.get('requests')), 'input_tokens_total': num(totals.get('prompt_tokens')),
                         'output_tokens_total': num(totals.get('output_tokens')),
                         'cache_hit_percent': ratio(totals.get('reused'), totals.get('prompt_tokens')),
                         'draft_accept_percent': ratio(totals.get('drafts_accepted'), totals.get('drafts_offered')),
                         'prompt_ms': num(last.get('prompt_ms') or timings.get('prompt_ms')),
                         'decode_ms': num(last.get('decode_ms') or timings.get('predicted_ms'))}}
-    if structured:
-        if state == 'idle':
+    if structured or rates:
+        if state == 'idle' and not active:
             result['stats']['tok_s'] = 0
         total_time = num(totals.get('decode_ms'))
         total_output = num(totals.get('output_tokens'))
@@ -170,7 +203,9 @@ def normalize_model(base, health, metrics, status, props):
                                input_tokens_total=values.get('llamacpp:prompt_tokens_total'),
                                queued=values.get('llamacpp:requests_deferred'))
         running = values.get('llamacpp:requests_processing')
-        result['state'] = 'generating' if running and running > 0 else 'idle'
+        result['active_requests'] = running
+        if loaded and running and running > 0:
+            result['state'] = 'generating'
     return result
 
 
@@ -186,18 +221,24 @@ def model_metrics(base):
     metrics = (metrics['data'] if metrics['data'] is not None else metrics['text']) if metrics and metrics['code'] == 200 else None
     status = responses['/v1/status']
     props = responses['/props']
-    result = normalize_model(base, health, metrics, status['data'] if status and status['code'] == 200 else None,
-                             props['data'] if props and props['code'] == 200 else None)
+    status = object_or_empty(status['data']) if status and status['code'] == 200 else {}
+    telemetry = None
+    if metrics is None and (health.get('service') == 'strata' or status.get('service') == 'strata'):
+        response_telemetry = get_api(base, '/v1/telemetry')
+        if response_telemetry and response_telemetry['code'] == 200:
+            telemetry = response_telemetry['data']
+    result = normalize_model(base, health, metrics, status, props['data'] if props and props['code'] == 200 else None,
+                             telemetry)
     if response['code'] == 503:
         result.update(state='loading', loaded=False)
     return result
 
 
-def runtime_port(folder, default):
+def runtime_port(runtime_dir, default):
     try:
-        state = json.loads((ROOT / 'codex' / folder / '.runtime/session.json').read_text())
+        state = object_or_empty(json.loads((ROOT / 'codex' / runtime_dir / 'session.json').read_text()))
         value = state.get('port')
-        return value if isinstance(value, int) and 1 <= value <= 65535 else default
+        return value if type(value) is int and 1 <= value <= 65535 else default
     except (OSError, ValueError):
         return default
 
@@ -287,7 +328,7 @@ class Worker:
         target = self.target
         if target['kind'] == 'colab':
             hardware = ssh_probe(target['session'], target['work'])
-            urls = [f'http://127.0.0.1:{runtime_port(target["id"], target["port"])}']
+            urls = [f'http://127.0.0.1:{runtime_port(target["runtime_dir"], target["port"])}']
         else:
             hardware = collector.collect()
             urls = target.get('api_urls') or local_urls()
@@ -297,11 +338,11 @@ class Worker:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(urls))) as pool:
             models = [model for model in pool.map(model_metrics, urls) if model]
         config = hardware.pop('model_config', {})
-        if models and target['kind'] == 'colab':
+        if models and config.get('model') == models[0]['name']:
             models[0]['paths'] = config.get('paths') or models[0]['paths']
-            for src, dst in [('quantization', 'quantization'), ('kv', 'kv')]:
-                if config.get(src):
-                    models[0][dst] = config[src]
+            for field in ('quantization', 'kv', 'drafting', 'max_output_tokens'):
+                if models[0].get(field) is None:
+                    models[0][field] = config.get(field)
         primary = next((m for m in models if m['state'] in ('generating', 'reading')), models[0] if models else None)
         gpu = hardware['gpus'][0] if hardware['gpus'] else {}
         stats = primary['stats'] if primary else {}
@@ -318,7 +359,8 @@ class Worker:
         # Internal CPU counters are kept in memory for deltas, never returned to the browser.
         public_hw = {**hardware, 'cpu': {k: v for k, v in hardware['cpu'].items() if not k.startswith('_')}}
         return {**target, 'available': True, 'state': 'online', 'sampled_at': time.time(),
-                'hardware': public_hw, 'models': models, 'history': list(self.history), 'error': None}
+                'hardware': public_hw, 'models': models, 'history': list(self.history), 'error': None,
+                'api_urls': urls}
 
     def loop(self):
         while not self.stop_event.is_set():
@@ -353,11 +395,11 @@ class Monitor:
                 self.catalog.append({k: model.get(k) for k in ('id', 'name', 'description', 'default_context_length', 'max_context_length')})
             except (OSError, ValueError):
                 pass
-        targets = [{'id': 'local', 'name': 'ローカル', 'kind': 'local', 'builtin': True},
-                   {'id': 'colab-qwen', 'name': 'Colab · Qwen', 'kind': 'colab', 'builtin': True,
-                    'session': 'strata-qwen', 'work': '/content/strata-qwen', 'port': 8085},
-                   {'id': 'colab-glm', 'name': 'Colab · GLM', 'kind': 'colab', 'builtin': True,
-                    'session': 'glm53-a100', 'work': '/content/glm53-a100', 'port': 8086}]
+        targets = [{'id': 'local', 'name': 'ローカル', 'kind': 'local', 'builtin': True}]
+        for key, name, session, runtime_dir, port in COLAB_TARGETS:
+            targets.append({'id': f'colab-{key}', 'name': f'Colab · {name}', 'kind': 'colab', 'builtin': True,
+                            'session': session, 'runtime_dir': runtime_dir, 'port': port,
+                            'work': '/content/glm53-a100' if key == 'glm' else '/content/strata-qwen'})
         try:
             stored = json.loads((state_dir / 'targets.json').read_text())
             for item in stored[:9] if isinstance(stored, list) else []:
@@ -511,7 +553,7 @@ def main():
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupt)
     print(f'LLM Resource Dashboard: http://{args.host}:{args.port}', flush=True)
-    print('Read-only monitoring · Local / Colab Qwen / Colab GLM · Ctrl+C to stop dashboard', flush=True)
+    print('Read-only monitoring · Local / Colab Qwen, GLM, Inkling · Ctrl+C to stop dashboard', flush=True)
     try:
         server.serve_forever(poll_interval=0.3)
     except KeyboardInterrupt:

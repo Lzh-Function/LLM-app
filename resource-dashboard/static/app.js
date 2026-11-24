@@ -21,6 +21,7 @@ const duration = v => {
   return v >= 3600 ? `${Math.floor(v / 3600)}時間 ${Math.floor(v % 3600 / 60)}分` : `${Math.floor(v / 60)}分 ${Math.floor(v % 60)}秒`;
 };
 const states = {idle:'待機中', generating:'生成中', reading:'入力処理中', loading:'ロード中', unloaded:'未ロード', online:'接続済み', offline:'未接続', connecting:'接続確認中'};
+const targetStatus = t => t.available ? (states[t.models[0]?.state] || '推論API待ち') : states[t.state];
 const colors = {cpu:'#83bafd', gpu:'#76e2b4', ram:'#bda4fa', vram:'#edbc79', tok_s:'#76e2b4', prefill_tok_s:'#83bafd'};
 let data = null, selectedTarget = null, selectedModel = '', view = 'overview', chartKey = 'tok_s', windowSeconds = 300;
 let paused = false, pending = false, firstSnapshot = true, toastTimer = null, sidebarSignature = '', autoSelect = true;
@@ -77,11 +78,11 @@ function svgChart(points, key, color, small = false) {
 }
 
 function renderSidebar() {
-  const signature = JSON.stringify(data.targets.map(t => [t.id, t.name, t.kind, t.available, t.state, t.models[0]?.name, selectedTarget === t.id]));
+  const signature = JSON.stringify(data.targets.map(t => [t.id, t.name, t.kind, t.available, targetStatus(t), t.models[0]?.name, selectedTarget === t.id]));
   if (sidebarSignature === signature) return;
   sidebarSignature = signature;
   const focused = document.activeElement?.dataset.target;
-  $('target-list').innerHTML = data.targets.map(t => `<button class="target-button ${t.id === selectedTarget ? 'selected' : ''}" data-target="${esc(t.id)}" aria-pressed="${t.id === selectedTarget}"><div class="target-name"><span class="status-dot ${t.available ? '' : esc(t.state)}"></span><span>${esc(t.name)}</span><small class="target-kind">${t.kind === 'colab' ? 'CLOUD' : 'LOCAL'}</small></div><div class="target-meta">${esc(t.models[0]?.name || (t.available ? 'モデル未接続' : states[t.state]))}</div></button>`).join('');
+  $('target-list').innerHTML = data.targets.map(t => `<button class="target-button ${t.id === selectedTarget ? 'selected' : ''}" data-target="${esc(t.id)}" aria-pressed="${t.id === selectedTarget}"><div class="target-name"><span class="status-dot ${t.available ? '' : esc(t.state)}"></span><span>${esc(t.name)}</span><small class="target-kind">${t.kind === 'colab' ? 'CLOUD' : 'LOCAL'}</small></div><div class="target-meta">${esc((t.available && t.models[0]?.loaded && t.models[0]?.name) || targetStatus(t))}</div></button>`).join('');
   if (focused) document.querySelector(`[data-target="${CSS.escape(focused)}"]`)?.focus();
   set('target-count', String(data.targets.length).padStart(2, '0'));
 }
@@ -93,7 +94,8 @@ function renderOverview(target) {
   document.body.classList.toggle('stale', !target.available);
   set('host-name', target.name); set('host-icon', target.kind === 'colab' ? '⌁' : '▧');
   set('host-detail', hw ? `${hw.scope} · ${hw.hostname} · ${hw.cpu.threads || '—'} logical CPUs` : (target.kind === 'colab' ? '既存のColab SSH接続を自動検出' : 'ローカルマシンを監視'));
-  const hostState = $('host-state'); hostState.className = 'chip ' + target.state; hostState.textContent = target.available ? 'CONNECTED' : target.state.toUpperCase();
+  const hostState = $('host-state'); hostState.className = 'chip ' + target.state;
+  hostState.textContent = target.available && target.kind === 'colab' ? 'SSH接続済み' : states[target.state];
   set('host-uptime', hw ? `HOST UPTIME ${duration(hw.uptime_s)}` : '');
   $('target-notice').hidden = target.available;
   set('target-notice', (target.error || '接続状況を確認しています。') + (hw && target.sampled_at ? ` 最終取得：${timeLabel(target.sampled_at)}。表示中の値はその時点のものです。` : ''));
@@ -133,7 +135,8 @@ function renderOverview(target) {
   set('chart-start', timeLabel(chartPoints[0]?.time)); set('chart-middle', timeLabel(chartPoints[Math.floor(chartPoints.length / 2)]?.time)); set('chart-end', timeLabel(chartPoints.at(-1)?.time));
   set('request-count', fmt(stats.requests_total)); set('output-total', fmt(stats.output_tokens_total)); set('cache-hit', pct(stats.cache_hit_percent));
 
-  const modelState = $('model-state'); modelState.className = 'chip ' + (model?.state || 'offline'); modelState.textContent = states[model?.state] || '未接続';
+  const modelState = $('model-state'); modelState.className = 'chip ' + (target.available ? model?.state || 'connecting' : 'offline');
+  modelState.textContent = target.available ? states[model?.state] || '推論API待ち' : states[target.state];
   const select = $('model-select'); select.hidden = !target.models || target.models.length < 2;
   if (!select.hidden) {
     const options = target.models.map(m => `<option value="${esc(m.api_url)}">${esc(m.name)}</option>`).join('');
@@ -141,16 +144,22 @@ function renderOverview(target) {
     select.value = model.api_url;
   }
   set('model-name', model?.name || '稼働モデルなし');
-  const tags = [model?.quantization, model?.kv ? `KV ${model.kv}` : null, model?.mtp ? `MTP ${model.mtp}` : null].filter(Boolean);
+  const draft = model?.drafting === 'dspark' ? 'DSpark' : model?.mtp ? `MTP ${model.mtp}` : null;
+  const tags = [model?.quantization, model?.kv ? `KV ${model.kv}` : null, draft].filter(Boolean);
   $('model-tags').innerHTML = tags.map(tag => `<span>${esc(tag)}</span>`).join('');
   set('context-limit', valid(model?.context) ? `${fmt(model.context)} tokens` : '—');
   const used = valid(stats.prompt_tokens) && valid(stats.generated_tokens) ? stats.prompt_tokens + stats.generated_tokens : null;
   $('context-progress').style.width = valid(used) && model.context > 0 ? `${Math.min(100, used / model.context * 100)}%` : '0%';
   set('context-caption', valid(used) ? `${fmt(used)} 使用 / ${fmt(model.context)} 上限` : '使用量はリクエスト処理中に表示します');
   set('model-engine', model ? `${model.engine}${model.version ? ' · ' + model.version : ''}` : '—');
+  const slots = model?.slots !== model?.slots_requested && valid(model?.slots_requested)
+    ? `${fmt(model?.slots)}（設定 ${fmt(model.slots_requested)}）` : fmt(model?.slots);
+  set('slot-count', slots);
+  set('active-requests', fmt(model?.active_requests));
+  set('output-limit', unit(model?.max_output_tokens, 'tokens', 0));
   set('last-speed', unit(stats.last_tok_s, 'tok/s')); set('last-prefill', unit(stats.last_prefill_tok_s, 'tok/s'));
   set('generated-tokens', fmt(stats.generated_tokens)); set('queued-count', fmt(stats.queued)); set('model-uptime', duration(model?.uptime_s));
-  set('model-endpoint', model?.api_url || 'API 未接続');
+  set('model-endpoint', model?.api_url || (target.kind === 'colab' ? target.api_urls?.[0] : null) || 'API 未接続');
   $('model-paths').innerHTML = model?.paths.length ? model.paths.map(p => `<div><span>${esc(p.role)}</span><code>${esc(p.path)}</code></div>`).join('') : '<span class="muted">このAPIは配置情報を公開していません。</span>';
 
   $('disk-list').innerHTML = hw?.disks.length ? hw.disks.map(d => `<div class="disk-entry"><div class="disk-heading"><span>${esc(d.label)}</span><strong>${pct(d.percent)}</strong></div><div class="disk-path">${esc(d.path)} · ${esc(d.filesystem)}</div><div class="progress-track"><i style="width:${valid(d.percent) ? d.percent : 0}%;background:${d.percent > 85 ? 'var(--amber)' : 'var(--green)'}"></i></div><div class="disk-caption"><span>${bytes(d.used_bytes)} / ${bytes(d.total_bytes)}</span><span>空き ${bytes(d.free_bytes)}</span></div>${d.virtual ? '<p class="disk-footnote">DriveFSの報告値。クラウド容量ではなく、runtime SSDの空きと合算できません。</p>' : ''}</div>`).join('') : '<div class="empty-state">ディスク情報なし</div>';
@@ -174,7 +183,7 @@ function renderModels() {
 }
 
 function renderConnections() {
-  $('connection-cards').innerHTML = data.targets.map(t => `<article class="panel connection-card"><div class="card-top"><span>${t.kind === 'colab' ? 'COLAB RUNTIME' : 'LOCAL HOST'}</span>${chip(t.state)}</div><h3>${esc(t.name)}</h3><p>${esc(t.available ? t.hardware?.hostname || '接続済み' : t.error || '接続状況を確認しています')}</p><code>${esc(t.models[0]?.api_url || t.api_urls?.[0] || (t.kind === 'colab' ? 'SSH / ' + t.session : '推論APIを自動検出'))}</code><div class="dialog-actions"><button class="secondary-button" data-select-target="${esc(t.id)}">リソースを見る</button>${!t.builtin ? `<button class="secondary-button delete-target" data-delete="${esc(t.id)}">削除</button>` : ''}</div></article>`).join('');
+  $('connection-cards').innerHTML = data.targets.map(t => `<article class="panel connection-card"><div class="card-top"><span>${t.kind === 'colab' ? 'COLAB RUNTIME' : 'LOCAL HOST'}</span>${chip(t.state)}</div><h3>${esc(t.name)}</h3><p>${esc(t.available ? (t.hardware?.hostname || '接続済み') + ' · ' + targetStatus(t) : t.error || '接続状況を確認しています')}</p><code>${esc(t.models[0]?.api_url || (t.kind === 'colab' ? t.api_urls?.[0] || 'SSH / ' + t.session : t.builtin ? '推論APIを自動検出' : t.api_urls?.[0]))}</code><div class="dialog-actions"><button class="secondary-button" data-select-target="${esc(t.id)}">リソースを見る</button>${!t.builtin ? `<button class="secondary-button delete-target" data-delete="${esc(t.id)}">削除</button>` : ''}</div></article>`).join('');
 }
 
 function render() {

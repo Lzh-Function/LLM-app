@@ -1,6 +1,6 @@
 # LLM Observatory — ローカル・Colabのリソース監視
 
-ローカルのLinux / WSL2と、`./llm colab qwen` / `./llm colab glm` で起動したruntimeを、一つのブラウザ画面で監視する。
+ローカルのLinux / WSL2と、`./llm colab` で起動したQwen・GLM・Inklingのruntimeを、一つのブラウザ画面で監視する。
 Python 3.11以上の標準ライブラリだけで起動でき、追加のPython・Node依存のインストールは不要。
 
 ```bash
@@ -22,7 +22,8 @@ cd /workspace/LLM
 - NVIDIA / AMD GPUの名称、使用率、VRAM使用量・空き、温度、消費電力・上限、クロック、ファン。複数GPUは個別表示。
 - RAM使用量・利用可能量、コンテナのRAM・CPU割当があればその上限。
 - ローカルディスク / runtime SSD / Google Driveの容量、ディスク読み書き速度、ネットワーク送受信速度。
-- 稼働モデル名、エンジン・バージョン、量子化、KV形式、MTP、コンテキスト上限・処理中の使用量、モデル配置。
+- 稼働モデル名、エンジン・バージョン、量子化、KV形式、MTP・DSpark、コンテキスト上限・処理中の使用量、モデル配置。
+- Strataの実効推論枠、処理中・待機中のリクエスト数、Inklingの起動時マニフェストに記録された1応答あたりの出力上限。
 - 生成速度、入力処理速度、前回の速度、完了リクエスト数、累計出力トークン、入力キャッシュ率、処理待ち件数。
 - 直近150サンプルのグラフ、表示の一時停止、メトリクスJSONのローカル保存、ローカルAPI接続の追加・削除。
 
@@ -35,19 +36,21 @@ Drive欄の容量はDriveFSが返す値で、Google Driveのクラウド保存�
 
 ## 接続方法
 
-左側の監視対象で「ローカル」「Colab · Qwen」「Colab · GLM」を切り替える。未起動の対象は未接続として残り、自動で再確認する。
+左側の監視対象で「ローカル」「Colab · Qwen」「Colab · GLM」「Colab · Inkling」を切り替える。未起動の対象は未接続として残り、自動で再確認する。
 
 **ローカル**：チャット用の5071、Strata Codex用の8080、`codex/*-runtime.json` の `backend_port` を自動確認する。
 通常の起動方法を変えずに使える。別ポートのサーバーは「接続管理 → API接続を追加」でURLを登録する。
 追加したAPIのハードウェア情報は、このダッシュボードを実行しているローカルマシンのもの。
 APIは `http://127.0.0.1:PORT` / `http://localhost:PORT` / `http://[::1]:PORT` を指定できる。
 
-**Colab**：いつもの `./llm colab qwen codex` / `./llm colab glm codex` / `start` を起動しておけば、既存SSH ControlMasterソケットとAPI転送ポートを自動検出する。
+**Colab**：`./llm colab qwen start`、`./llm colab glm start`、`./llm colab inkling start` や、runtimeを起動するCodex・DSHコマンドが開いたSSH接続を自動検出する。
+API転送ポートの既定は順に8085・8086・8087。`--port` で変更した場合は各runtimeのローカル状態ファイルを参照する。
+SSHだけ接続できた段階では「推論API待ち」と表示し、APIがロード中と応答したら「ロード中」に切り替える。
 監視用に新しいColab sessionを作らず、認証・Driveマウント・モデルの再起動も行わない。
 SSHを開いているこのワークスペースと同じマシン・ユーザーからダッシュボードを起動する。
 接続が切れたら最終取得時刻と未接続状態を明示し、古い値をライブの値として扱わない。
 
-**Strata / Maya**：JSONの `/metrics` と対応していれば `/v1/status` から取得する。生成の直近速度と、前回・累計平均を区別する。
+**Strata / Maya**：JSONの `/metrics` と対応していれば `/v1/status` から取得する。Strataの `/metrics` が利用できない場合は `/v1/telemetry` を確認する。生成の直近速度と、前回・累計平均を区別する。
 **llama.cpp / Prism fork**：[公式のPrometheus metrics](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#get-metrics-prometheus-compatible-metrics-exporter)から累計平均の生成・入力処理速度を表示する。瞬間速度として表示しない。
 このリポジトリのllama.cpp起動スクリプトとColab GLMのllama.cpp起動では `--metrics` を有効にした。既に起動中のサーバーへこの変更を適用するには次回起動が必要。
 他の起動方法を使う場合も `--metrics` を付ける。メトリクスを公開しないOpenAI互換サーバーでは、ハードウェアや公開済みモデル情報だけを表示する。

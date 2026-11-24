@@ -188,11 +188,25 @@ def model_config(work):
                     paths.append({'role': flag.removeprefix('--'), 'path': value})
         ctx = args[args.index('--max-context') + 1] if '--max-context' in args else None
         kv = args[args.index('--kv') + 1] if '--kv' in args else None
-        quant = next((m.group(0) for p in paths if (m := re.search(r'(?:IQ|Q)\d[A-Z0-9_]*', Path(p['path']).name))), None)
+        quant = next((m.group(0).upper() for p in paths
+                      if (m := re.search(r'\b(?:IQ\d[A-Z0-9_]*|SQ-\d+|Q\d[A-Z0-9_]*)', Path(p['path']).name, re.I))), None)
         return {'model': config.get('model_name'), 'paths': paths, 'max_context': number(ctx), 'kv': kv,
-                'quantization': quant, 'mtp': '--mtp' in args, 'api_monitor': config.get('api_monitor')}
-    except (OSError, ValueError, TypeError, IndexError):
+                'quantization': quant, 'drafting': config.get('drafting'),
+                'max_output_tokens': model_output_limit(Path(work), config.get('model_name'))}
+    except (OSError, ValueError, TypeError, IndexError, AttributeError):
         return {}
+
+
+def model_output_limit(work, model_name):
+    if not model_name:
+        return None
+    try:
+        manifest = json.loads((work / 'manifest.json').read_text())
+        return next((value for profile in manifest.get('variants', {}).values()
+                     if profile.get('model') == model_name
+                     and type(value := profile.get('max_output_tokens')) is int and value > 0), None)
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def collect(work=None):
