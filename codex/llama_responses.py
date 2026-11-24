@@ -11,7 +11,9 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "strata"))
+STRATA = ROOT / "strata"
+STRATA_PYTHON = STRATA / "terminal" if (STRATA / "terminal" / "serve").is_dir() else STRATA
+sys.path.insert(0, str(STRATA_PYTHON))
 from serve.frontend import Event, ToolCall
 from serve.responses import Assembler, ResponsesError, check_request, input_messages, request_tools, template_kwargs, text_format
 
@@ -95,7 +97,11 @@ def response_events(request, names, chunks):
                 arguments = json.loads(call["arguments"] or "{}")
                 if not isinstance(arguments, dict):
                     raise ValueError("tool arguments must be an object")
-                tool = ToolCall(call["name"], arguments)
+                name = call["name"]
+                if name not in names:
+                    # Some backends return a flattened namespace with underscores.
+                    name = next((declared for declared in names if declared.replace(".", "__") == name), name)
+                tool = ToolCall(name, arguments)
                 if call["id"]:
                     tool.id = call["id"]
                 yield from assembler.feed(Event("tool_call", call=tool))
