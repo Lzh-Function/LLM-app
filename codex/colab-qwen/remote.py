@@ -21,7 +21,7 @@ WORK = Path('/content/strata-qwen')
 DRIVE = Path('/content/drive')
 SSD_RESERVE = 5_000_000_000
 PACK_FILES = (
-    'dense.bin', 'index.txt', 'native_experts.txt', 'conversions.json',
+    'dense.bin', 'index.txt', 'native_experts.txt', 'conversions.json', 'hadamard.txt',
     'compat-bf16.json', 'extra.bin', 'experts.bin', 'experts.bin.src.json',
     'tokenizer/vocab.json', 'tokenizer/merges.txt', 'tokenizer/token_type.json',
     'tokenizer/tokenizer.json', 'tokenizer/chat_template.jinja', '.complete.json',
@@ -273,13 +273,14 @@ def fetch_hf_to_ssd(url, destination, size, sha256, token, *, reverify=False):
           f'({size / elapsed / 1e6:.1f} MB/s), SHA-256 verified', flush=True)
 
 
-def copy_model_file(source, destination, size, *, sha256=None):
+def copy_model_file(source, destination, size, *, sha256=None, reserve=None):
     """Sequential copy with optional in-flight SHA check and atomic publication."""
     destination.parent.mkdir(parents=True, exist_ok=True)
+    reserve = SSD_RESERVE if reserve is None else reserve
     free = shutil.disk_usage(destination.parent).free
-    if free < size + SSD_RESERVE:
+    if free < size + reserve:
         raise RuntimeError(f'Not enough runtime disk/cache space to copy {source.name}: '
-                           f'{free / 1e9:.2f} GB free, need {(size + SSD_RESERVE) / 1e9:.2f} GB.')
+                           f'{free / 1e9:.2f} GB free, need {(size + reserve) / 1e9:.2f} GB.')
     partial = destination.with_name(destination.name + '.part')
     digest = hashlib.sha256() if sha256 is not None else None
     copied = 0
@@ -456,7 +457,7 @@ def engine_config(source, engine, data, profile, context, workers, port):
     # directory, so each variant keeps its own models/ and packs/ subtree.
     shards = [data / item['destination'] for item in profile['files'][:2]]
     pack = data / profile['pack']
-    return {
+    config = {
         'exe': str(engine), 'cwd': str(source),
         'args': ['--pack', str(pack), '--native', str(shards[0]),
                  '--ple-gguf', str(shards[1]), '--ple-io', 'ram',
@@ -471,6 +472,40 @@ def engine_config(source, engine, data, profile, context, workers, port):
         'api_monitor': False, 'env': {'STRATA_RESIDENT_HEADROOM_GIB': '8'},
         'lib_dirs': ['/usr/local/cuda/lib64'],
     }
+    if vision := profile.get('vision'):
+        config['vision'] = {
+            'exe': str(source / 'engine/strata-vision'),
+            'mmproj': str(data / vision['mmproj']),
+            'model': str(shards[0]),
+            'gpu': False,
+            'max_tokens': 300,
+            'threads': min(workers, 12),
+        }
+    return config
+
+
+def ensure_vision_encoder(source, cache, workers):
+    """Restore or compile the CPU vision helper without rebuilding the CUDA engine."""
+    binary = source / 'engine/strata-vision'
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    if cache.is_file():
+        shutil.copy2(cache, binary)
+        binary.chmod(0o755)
+        print('Cached Strata vision encoder:', cache, flush=True)
+        return binary
+    build = source / 'build-vision'
+    run('cmake', '-S', source / 'tools/vision', '-B', build,
+        '-DCMAKE_BUILD_TYPE=Release', '-DSTRATA_VISION_CUDA=OFF')
+    run('cmake', '--build', build, '--target', 'strata-vision', '-j', min(workers, 12))
+    built = build / 'bin/strata-vision'
+    if not built.is_file():
+        raise RuntimeError(f'Vision encoder build finished without {built}.')
+    shutil.copy2(built, binary)
+    binary.chmod(0o755)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(binary, cache)
+    print('Cached Strata vision encoder for the next run:', cache, flush=True)
+    return binary
 
 
 def pack_complete(pack, identity):
@@ -518,8 +553,9 @@ def main():
         raise RuntimeError('Colab CUDA toolkit nvcc is missing.')
     cuda_version = subprocess.check_output([nvcc, '--version'], text=True)
     print(cuda_version, flush=True)
-    source = WORK / 'Strata'
-    source_tree('Niko1221/Strata', manifest['strata_commit'], source)
+    checkout = WORK / f'Strata-{manifest["strata_commit"][:12]}'
+    source_tree('Niko1221/Strata', manifest['strata_commit'], checkout)
+    source = checkout / 'terminal'
     python = source / '.venv/bin/python'
     if not python.exists():
         result = subprocess.run([sys.executable, '-m', 'venv', str(source / '.venv')])
@@ -529,31 +565,39 @@ def main():
             run(sys.executable, '-m', 'uv', 'venv', source / '.venv',
                 '--python', sys.executable, '--seed', '--allow-existing')
     run(python, '-m', 'pip', 'install', '-r', source / 'requirements.txt')
-    llama = source / 'third_party/llama.cpp'
-    source_tree('ggml-org/llama.cpp', manifest['llama_commit'], llama)
     # Persist the small engine artifact in Drive; inference uses a runtime copy.
     signature = hashlib.sha256((manifest['strata_commit'] + cuda_version + platform.libc_ver().__repr__()
                                 + Path('/proc/cpuinfo').read_text().split('flags', 1)[-1].split('\n', 1)[0]).encode()).hexdigest()[:20]
     cached = data / 'artifacts' / signature / 'strata'
     engine = source / 'engine/strata'
     engine.parent.mkdir(exist_ok=True)
+    library_name = 'libstrata_kq.so'
     if cached.is_file():
+        cached_library = cached.with_name(library_name)
+        if cached_library.is_file():
+            shutil.copy2(cached_library, engine.with_name(library_name))
         shutil.copy2(cached, engine)
         engine.chmod(0o755)
         print('Cached A100 engine:', cached, flush=True)
     else:
         env = os.environ.copy()
         env['PATH'] = str(python.parent) + os.pathsep + env['PATH']
+        env['STRATA_NVCC'] = nvcc
         toolkit_major = int(re.search(r'release (\d+)\.', cuda_version).group(1))
         # Use upstream's toolkit/compiler/CPU detection, without its model downloader.
-        code = ('import setup; llama=setup.get_llama_cpp(); '
-                f'print(setup.build_engine({{"arch":80,"archs":[80]}},"none",True,llama,toolkit={toolkit_major}))')
+        code = ('import setup; '
+                f'print(setup.build_engine({{"arch":80,"archs":[80]}},"none",True,None,toolkit={toolkit_major}))')
         run(python, '-c', code, cwd=source, env=env)
         built = source / ('engine-cuda12' if toolkit_major == 12 else 'engine') / 'strata'
+        built_library = built.with_name(library_name)
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        if built_library.is_file():
+            if built != engine:
+                shutil.copy2(built_library, engine.with_name(library_name))
+            copy_model_file(built_library, cached.with_name(library_name), built_library.stat().st_size)
         if built != engine:
             shutil.copy2(built, engine)
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(engine, cached)
+        copy_model_file(engine, cached, engine.stat().st_size)
     runtime_data = WORK / 'model-data'
     token = hf_token()
     print('Model bodies download straight onto the runtime SSD:', runtime_data, flush=True)
@@ -566,6 +610,9 @@ def main():
             fetch_verified(url, data / item['destination'], item['size'], item['sha256'],
                            reverify=args.reverify, skip_cache_mtime=args.skip_cache_mtime,
                            runtime_path=runtime_data / item['destination'])
+    config_path = WORK / 'strata.json'
+    port = manifest['server_port']
+    os.environ['STRATA_ENGINE_READY_S'] = str(args.engine_ready_seconds)
     pack = data / profile['pack']
     pack_identity = {'strata': manifest['strata_commit'], 'gguf': profile['files'][0]['sha256']}
     runtime_pack = runtime_data / profile['pack']
@@ -582,13 +629,10 @@ def main():
     if not pack_complete(runtime_pack, pack_identity):
         raise RuntimeError('Runtime SSD pack is incomplete; inference not started.')
     workers = max(1, (os.cpu_count() or 2) - 1)
+    if profile.get('vision'):
+        ensure_vision_encoder(source, cached.with_name('strata-vision'), workers)
     config = engine_config(source, engine, runtime_data, profile, args.context, workers, manifest['server_port'])
-    config_path = WORK / 'strata.json'
     atomic_json(config_path, config)
-    port = manifest['server_port']
-    # serve.server reads this at module import, before reading config.env.
-    # Its 900s default kills a healthy cold Drive load during GPU cache fill.
-    os.environ['STRATA_ENGINE_READY_S'] = str(args.engine_ready_seconds)
     print(f'Starting Strata IQ3_S {variant}, localhost:{port}, context', args.context, flush=True)
     print(f'Strata READY timeout: {args.engine_ready_seconds:g} s (local startup deadline also applies)', flush=True)
     serve_private([str(python), '-m', 'serve.server', '--engine', 'strata', '--config', str(config_path),

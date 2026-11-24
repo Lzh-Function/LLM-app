@@ -1,7 +1,6 @@
 {
-  "strata_commit": "7695859aa13afb248bdb4d36f9b2e95707db079d",
-  "strata_version": "0.1.43",
-  "llama_commit": "3cf03257f219afbe7334045ff7c6a06ac68c627d",
+  "strata_commit": "a34979fc94f3d126b9bb8210f4ad311345688b52",
+  "strata_version": "0.2.20",
   "server_port": 18080,
   "default_variant": "standard",
   "variants": {
@@ -64,8 +63,20 @@
           "fetch": "drive",
           "size": 425196,
           "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91"
+        },
+        {
+          "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+          "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09",
+          "source": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+          "destination": "vision/mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+          "fetch": "huggingface",
+          "size": 907543008,
+          "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0"
         }
-      ]
+      ],
+      "vision": {
+        "mmproj": "vision/mmproj-Qwen3.8-Flash-Next-BF16.gguf"
+      }
     },
     "uncensored": {
       "model": "qwen3.8-flash-next-iq3_s-uncensored",
@@ -126,8 +137,20 @@
           "fetch": "drive",
           "size": 425196,
           "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91"
+        },
+        {
+          "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+          "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09",
+          "source": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+          "destination": "vision/mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+          "fetch": "huggingface",
+          "size": 907543008,
+          "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0"
         }
-      ]
+      ],
+      "vision": {
+        "mmproj": "vision/mmproj-Qwen3.8-Flash-Next-BF16.gguf"
+      }
     }
   }
 }

@@ -1,7 +1,7 @@
-# Colab A100でStrata IQ3_SをCodexから使う
+# Colab A100でStrata IQ3_Sを使う
 
 Qwen3.8-Flash-Next GSQ-RCO **IQ3_S**を、ColabのA100 high-memで実行する。
-起動時に**通常版**または**無検閲版（abliterated）**を選べる。どちらもStrataが動かせる最大の量子化tierはIQ3_Sで、取得手順・SHA-256検証・pack生成・Codex接続は共通。
+起動時に**通常版**または**無検閲版（abliterated）**を選べる。どちらもStrataが動かせる最大の量子化tierはIQ3_Sで、取得手順・SHA-256検証・pack生成・Codex接続は共通。Codexの`view_image`で画像を読める。
 GGUFのshardであるモデル本体は、Hugging FaceからColabの一時SSD `/content/strata-qwen/model-data/` へ直接ダウンロードし、GDriveには置かない。
 MTP・生成済みpack・ビルド済みengineはGDriveの `MyDrive/Strata-data/` に保存し、起動時にSSDへコピーする。Strataは常にSSD側から読み出す。ローカルPCへモデルはコピーしない。
 SSHでAPIをローカルの `127.0.0.1:8085` へ転送する。Strata側は専用の `127.0.0.1:18080` のみで待ち受ける。
@@ -33,7 +33,7 @@ GGUFはGDriveに保存しない。GDriveに残るのはMTP・pack・engineだけ
 ## 初回に必要な操作
 
 GDriveには **数GBの空き**があれば足りる（MTP約0.82GB、dense pack約2GB、engineビルド成果物）。
-GGUFの2分割は通常版83,617,662,656 bytes（約83.62GB）、無検閲版83,863,586,496 bytes（約83.86GB）で、こちらはGDriveではなくHugging Faceから一時SSDへ直接入る。SSDはColabの約253GBを使い、本体・pack・DriveFSキャッシュが同じディスクを共有するため、起動前に空き容量を検査する。
+GGUFの2分割は通常版83,617,662,656 bytes（約83.62GB）、無検閲版83,863,586,496 bytes（約83.86GB）で、こちらはGDriveではなくHugging Faceから一時SSDへ直接入る。画像エンコーダー用のmmproj（約0.91GB）もSSDへ取得する。SSDはColabの約253GBを使い、本体・pack・DriveFSキャッシュが同じディスクを共有するため、起動前に空き容量を検査する。
 Driveマウント時に表示されるブラウザ認証では、**表示された要求権限をすべて選択して許可する**。
 この環境では、一部の権限だけを許可すると認証情報の転送後に `mount failed` となり、全選択でマウントが成功した。
 許可後はターミナルに戻ってEnterを押す。Hugging Faceのトークンは任意（[Hugging Faceトークン](#hugging-faceトークン任意)参照）。無くても無認証でダウンロードできる。
@@ -47,11 +47,11 @@ cd /workspace/LLM
 
 この1コマンドがruntime作成→GDriveマウント・認証→初回ビルド→必要なダウンロード→SSDへのコピー・必要なSHA-256検証→packのコピーまたは作成→Strata起動→Codex起動を行う。
 `--variant` を付けなければ通常版で、変種ごとに初回ダウンロードとpack生成が行われる。既に取得済みの変種は再取得しない。
-初回準備の待機上限は3時間、runtime全体の上限は4時間。必要なら `./llm colab qwen codex --startup-minutes 300 --max-hours 6` で、準備待ち5時間・runtime全体6時間に変更できる。
-Strata内部のREADY待ちも `--startup-minutes` と同じ秒数を起動前の環境変数 `STRATA_ENGINE_READY_S` へ渡す。サーバー既定の900秒で、Driveからの読込やGPUキャッシュ充填途中に終了しないようにする。外側の準備待ち・runtime時間上限も引き続き適用する。
+初回準備の待機上限は3時間。runtime全体にはローカル側の既定上限を設けない。`--startup-minutes 300` で準備待ちを5時間に変更でき、`--max-hours 6` を明示した場合だけ準備を含む6時間で停止する。Google Colab側の利用制限は別途適用される。
+Strata内部のREADY待ちも `--startup-minutes` と同じ秒数を起動前の環境変数 `STRATA_ENGINE_READY_S` へ渡す。サーバー既定の900秒で、Driveからの読込やGPUキャッシュ充填途中に終了しないようにする。外側の準備待ちと、指定した場合のruntime時間上限も引き続き適用する。
 **Codexを終了するとSSH接続とモデルを終了し、GDriveの同期完了を待ってから `colab stop -s strata-qwen` を実行する。**
 同期待ちはColab標準と同じ最大24時間。同期が終われば直ちに停止する。同期失敗時はruntimeを残し、`./llm colab qwen stop` で再試行する。
-同期完了を確認できない場合も時間上限でruntimeをstopし、未同期データは次回再取得が必要になり得ることを表示して失敗終了する。
+同期完了を確認できない場合はruntimeを残し、`./llm colab qwen stop` で再試行する。
 Codexは起動したときの作業ディレクトリを使う。別プロジェクトの場合は絶対パスで呼ぶ。
 
 ```bash
@@ -142,9 +142,10 @@ colab stop -s strata-qwen
 ./llm colab qwen codex --context 65536 --max-hours 3
 ```
 
-既定は準備待ち最大180分、準備・利用の最大4時間。終了処理の同期待ちはこの上限とは別枠で、Colabの `flush_and_unmount()` と同じ最大24時間（`--flush-minutes`）。24時間必ず待つわけではなく、同期が終われば直ちに停止する。同期待ち中はA100の利用時間を消費する。上限やエラーで同期を確認できなければruntimeを残す。
-長時間の初回ダウンロードなら `--startup-minutes 300 --max-hours 6` など、必要な上限を明示する。
-時間上限で中断したファイルもクラウド同期済みなら次回再開できる。長い待機期間は自分で `stop` する。
+既定は準備待ち最大180分で、準備・利用の合計にはローカル側の時間上限を設けない。Google Colab自身の終了条件は変わらない。`--max-hours` を指定した場合の上限と、終了処理の同期待ち（`--flush-minutes`、既定最大24時間）は別枠。同期が終われば直ちに停止する。同期待ち中はA100の利用時間を消費する。上限やエラーで同期を確認できなければruntimeを残す。
+すでに起動している監督プロセスの時間上限は、ファイルを編集しても変更されない。この既定値の変更は次に`start`または`codex`で起動するセッションから適用される。
+長時間の初回ダウンロードなら `--startup-minutes 300` など、準備待ちの上限を明示する。
+`--max-hours` を指定して時間上限で中断したファイルもクラウド同期済みなら次回再開できる。長い待機期間は自分で `stop` する。
 直接の `colab stop`、ローカルマシンの電源断、SIGKILLでは同期処理を実行できず、未同期データを失う場合がある。
 停止したVMの一時キャッシュからは回収できない。緊急時の直接の `colab stop` はruntime解放を優先する。
 
@@ -163,12 +164,12 @@ Drive認証後のruntime再接続・作業ディレクトリ準備は、1回最�
 ## 設定と保存先
 
 - runtime起動は指定どおり `colab new -s strata-qwen --gpu A100 --high-mem`。
-- Strata 0.1.43、ソースcommit `7695859aa13afb248bdb4d36f9b2e95707db079d` を固定。A100用のsm_80バイナリをColabのCUDA Toolkitでビルドする。
+- [Strata 0.2.20](https://github.com/Niko1221/Strata/releases/tag/v0.2.20)（エンジン0.1.66）のcommit `a34979fc94f3d126b9bb8210f4ad311345688b52` を固定。A100用のsm_80バイナリをColabのCUDA Toolkitでビルドする。更新後の初回起動ではエンジンを再ビルドし、IQ packを作り直す。
 - [ISTA-DASLabのIQ3_S](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/tree/ed59f92082b1e93c0e96d60a8b11aab089b52f09/IQ3_S)をrevision・サイズ・SHA-256で固定。
 - 無検閲版は[SC117のIQ3_S](https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF/tree/eec4e10a2c29b440a2ae85591fa11569ce752963/IQ3_S)を同じ手順で固定（shard 1が55,063,448,064 bytes、shard 2が28,800,138,432 bytes）。
 - MTPの実行用ファイルは[SC117の配布済みrt](https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF/tree/eec4e10a2c29b440a2ae85591fa11569ce752963/strata/rt)を使う。既存ローカル構成で元のQwen MTPと一致を確認したファイルで、主モデルにはSC117の改変済み重みを使わない。
 - 変種ごとの `model` 名・pack先・ファイル一覧は `manifest.json` の `variants` に置き、`default_variant` が既定になる。Codexのモデル名は通常版 `qwen3.8-flash-next-iq3_s`、無検閲版 `qwen3.8-flash-next-iq3_s-uncensored`。
-- 次回の新規起動から既定は256K（262,144トークン）context。稼働中のStrataには反映されない。`--context 131072` で従来の128Kにも戻せる。int8 KV、MTP、CJK draft vocabulary。テキスト入力のみ。画像用の追加モデルは取得しない。
+- 次回の新規起動から既定は256K（262,144トークン）context。稼働中のStrataには反映されない。`--context 131072` で従来の128Kにも戻せる。int8 KV、MTP、CJK draft vocabulary。両変種とも画像入力に対応し、mmprojをSSDに取得してCPU版`strata-vision`で読み込む。ビルド成果物はDriveにキャッシュする。
 - モデル・MTP・pack・tokenizerの参照先はすべてruntimeのSSD。`--resident-experts`でexpertをGPU/RAMに置き、PLE表も `--ple-io ram`でRAMへ読むため、A100と96GiB以上のRAMを検査する。
 - [公式Codex provider設定](https://learn.chatgpt.com/docs/config-file/config-reference)に従い、Responses APIを使用。専用モデルカタログとCLIオーバーライドを使い、通常のCodex設定は書き換えない。基本指示はインストール済みCodexの標準指示を取得する。
 - 既存の検索MCP用Python環境があれば接続する。推論とツール実行の実機確認は下記のとおり未完了。

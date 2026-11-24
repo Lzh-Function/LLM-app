@@ -74,6 +74,18 @@ class ContextTests(unittest.TestCase):
                     self.assertEqual(session.main(), 0)
                     self.assertEqual(catalog.call_args.args[0], expected)
 
+    def test_catalog_advertises_images_for_both_colab_variants(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(session, 'STATE', Path(directory)), \
+             patch.object(session.subprocess, 'run',
+                          return_value=SimpleNamespace(stdout=json.dumps({
+                              'models': [{'slug': 'gpt-6.1-sol', 'base_instructions': 'instructions',
+                                          'model_messages': None}]}))):
+            for profile in session.manifest()['variants'].values():
+                catalog = json.loads(session.catalog(131072, profile).read_text())['models'][0]
+                self.assertEqual(catalog['input_modalities'], ['text', 'image'])
+                self.assertTrue(catalog['supports_image_detail_original'])
+
 
 class DownloadTests(unittest.TestCase):
     @classmethod
@@ -735,11 +747,23 @@ class LifecycleTests(unittest.TestCase):
                  patch.object(sys, 'argv', ['session.py', 'start']), \
                  patch.object(session.Session, 'start', side_effect=RuntimeError('mount failed')), \
                  patch.object(session.Session, 'close') as close, \
-                 patch.object(signal, 'signal'), patch.object(signal, 'alarm'):
+                 patch.object(signal, 'signal'), patch.object(signal, 'alarm') as alarm:
                 with self.assertRaisesRegex(RuntimeError, 'mount failed'):
                     session.main()
                 close.assert_called_once()
+                alarm.assert_not_called()
                 self.assertFalse((Path(directory) / 'session.json').exists())
+
+    def test_explicit_runtime_limit_still_sets_alarm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(session, 'STATE', Path(directory)), \
+                 patch.object(sys, 'argv', ['session.py', 'start', '--max-hours', '2']), \
+                 patch.object(session.Session, 'start', side_effect=RuntimeError('mount failed')), \
+                 patch.object(session.Session, 'close'), \
+                 patch.object(signal, 'signal'), patch.object(signal, 'alarm') as alarm:
+                with self.assertRaisesRegex(RuntimeError, 'mount failed'):
+                    session.main()
+                alarm.assert_called_once_with(7200)
 
     def test_close_always_stops_owned_runtime(self):
         instance = session.Session(None)
@@ -911,10 +935,10 @@ class PackAndReadyTests(unittest.TestCase):
                 {'destination': name, 'sha256': sha, 'repo': 'test/model', 'revision': 'rev',
                  'source': name, 'size': 1}
                 for name, sha in [('first.gguf', 'a'), ('second.gguf', 'b')]]}
-            manifest = {'strata_commit': 'commit', 'llama_commit': 'llama', 'server_port': 18080,
+            manifest = {'strata_commit': 'commit', 'server_port': 18080,
                         'default_variant': 'test', 'variants': {'test': profile}}
             (work / 'manifest.json').write_text(json.dumps(manifest))
-            source = work / 'Strata'
+            source = work / 'Strata-commit/terminal'
             (source / '.venv/bin').mkdir(parents=True)
             (source / '.venv/bin/python').touch()
             (source / 'engine-cuda12').mkdir()
@@ -1035,6 +1059,22 @@ class PreflightTests(unittest.TestCase):
                              str(Path('/data') / profile['files'][0]['destination']))
             self.assertEqual(config['args'][config['args'].index('--ple-gguf') + 1],
                              str(Path('/data') / profile['files'][1]['destination']))
+            self.assertEqual(config['vision']['mmproj'], str(Path('/data') / profile['vision']['mmproj']))
+            self.assertEqual(config['vision']['model'], str(Path('/data') / profile['files'][0]['destination']))
+            self.assertEqual(config['vision']['exe'], '/source/engine/strata-vision')
+            self.assertFalse(config['vision']['gpu'])
+
+    def test_vision_encoder_restores_from_drive_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cached = root / 'drive/strata-vision'
+            cached.parent.mkdir()
+            cached.write_bytes(b'encoder')
+            with patch.object(remote, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
+                binary = remote.ensure_vision_encoder(root / 'Strata', cached, 8)
+            self.assertEqual(binary.read_bytes(), b'encoder')
+            self.assertTrue(binary.stat().st_mode & 0o111)
+            run.assert_not_called()
 
     def test_health_accepts_either_variant_model(self):
         models = [profile['model'] for profile in session.manifest()['variants'].values()]
@@ -1244,10 +1284,10 @@ class RuntimeModelDownloadTests(unittest.TestCase):
                  'source': 'first.gguf', 'size': 1, 'fetch': 'huggingface'},
                 {'destination': 'mtp/rt/dense.bin', 'sha256': 'b', 'repo': 'test/model', 'revision': 'rev',
                  'source': 'dense.bin', 'size': 1, 'fetch': 'drive'}]}
-            manifest = {'strata_commit': 'commit', 'llama_commit': 'llama', 'server_port': 18080,
+            manifest = {'strata_commit': 'commit', 'server_port': 18080,
                         'default_variant': 'test', 'variants': {'test': profile}}
             (work / 'manifest.json').write_text(json.dumps(manifest))
-            source = work / 'Strata'
+            source = work / 'Strata-commit/terminal'
             (source / '.venv/bin').mkdir(parents=True)
             (source / '.venv/bin/python').touch()
             (source / 'engine-cuda12').mkdir()

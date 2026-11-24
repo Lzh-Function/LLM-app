@@ -1,4 +1,4 @@
-"""A100 Colab/Strata lifecycle and local Codex client. No third party dependencies."""
+"""A100 Colab/Strata lifecycle and local Codex client."""
 from __future__ import annotations
 
 import argparse
@@ -91,7 +91,7 @@ print(json.dumps({'offset': offset, 'ram_offset': ram_offset, 'ram_path': ram_pa
 
 
 def say(message):
-    print('[strata-qwen]', message, flush=True)
+    print(f'[{SESSION}]', message, flush=True)
 
 
 def manifest():
@@ -159,9 +159,10 @@ def catalog(context, profile):
         standard = next(entry for entry in models if entry.get('base_instructions'))
     model.update({key: standard[key] for key in ('base_instructions', 'model_messages')})
     model.update(slug=profile['model'], display_name=profile['display_name'],
-                 description='Strata on Colab A100, Google Drive weights.',
-                 context_window=context, max_context_window=context, input_modalities=['text'],
-                 supports_image_detail_original=False)
+                 description='Strata on Colab A100.',
+                 context_window=context, max_context_window=context,
+                 input_modalities=['text', 'image'] if profile.get('vision') else ['text'],
+                 supports_image_detail_original=bool(profile.get('vision')))
     path = STATE / 'models.json'
     path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     return path
@@ -212,7 +213,7 @@ class Session:
         self.bootstrap_offset = 0
         self.inference_offset = 0
         self.inference_log = ''
-        self.socket = f'/tmp/strata-qwen-{os.getuid()}-{uuid.uuid4().hex[:12]}.sock'
+        self.socket = f'/tmp/{SESSION}-{os.getuid()}-{uuid.uuid4().hex[:12]}.sock'
 
     def run(self, command, *, timeout=None, stream_output=False, progress=None, **kwargs):
         process = subprocess.Popen(command, **kwargs)
@@ -444,14 +445,19 @@ class Session:
         return result['text'] + ('\nSTRATA_BOOTSTRAP_FAILED\n' if result['failed'] else '')
 
     def start(self):
-        remote_port = json.loads((HERE / 'manifest.json').read_text())['server_port']
+        config = manifest()
+        remote_port = config['server_port']
         if not isinstance(remote_port, int) or not 1 <= remote_port <= 65535 or remote_port == 8080:
             raise RuntimeError('manifest must select a dedicated remote Strata port, not Colab port 8080.')
-        for tool in ('colab', 'ssh', 'ssh-keygen', 'codex'):
+        use_codex = getattr(self.args, 'command', 'codex') == 'codex'
+        for tool in ('colab', 'ssh', 'ssh-keygen'):
             if not shutil.which(tool):
                 raise RuntimeError(f'{tool} is required.')
         available_port(self.args.port)
-        catalog(self.args.context, self.profile)  # Verify Codex integration before renting a GPU.
+        if use_codex:
+            if not shutil.which('codex'):
+                raise RuntimeError('codex is required.')
+            catalog(self.args.context, self.profile)
         identity = STATE / 'id_ed25519'
         if not identity.is_file():
             self.run(['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(identity), '-q'])
@@ -461,8 +467,8 @@ class Session:
         self.code("from pathlib import Path\nimport os\nassert os.path.ismount('/content/drive') and Path('/content/drive/MyDrive').is_dir(), 'Drive mount failed'\nPath('/content/strata-qwen').mkdir(exist_ok=True)\n",
                   timeout=120, retry_safe=True, stage='runtime再接続・準備',
                   progress='runtime再接続・準備の完了を待っています。')
-        for name in ('remote.py', 'manifest.json'):
-            self.colab('upload', '-s', SESSION, str(HERE / name), 'content/strata-qwen/' + name, timeout=45)
+        self.colab('upload', '-s', SESSION, str(HERE / 'remote.py'), 'content/strata-qwen/remote.py', timeout=45)
+        self.colab('upload', '-s', SESSION, str(HERE / 'manifest.json'), 'content/strata-qwen/manifest.json', timeout=45)
         self.colab('upload', '-s', SESSION, str(HERE.parent / 'colab_privacy.py'),
                    'content/strata-qwen/colab_privacy.py', timeout=45)
         self.upload_hf_token('content/strata-qwen')
@@ -484,7 +490,7 @@ class Session:
                    '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
                    '-o', 'ExitOnForwardFailure=yes', '-o', 'StrictHostKeyChecking=accept-new',
                    '-o', f'UserKnownHostsFile={STATE / "known_hosts"}',
-                   '-o', 'HostKeyAlias=strata-qwen-' + uuid.uuid4().hex,
+                   '-o', 'HostKeyAlias=' + SESSION + '-' + uuid.uuid4().hex,
                    '-o', 'ProxyCommand=' + proxy,
                    '-L', f'127.0.0.1:{self.args.port}:127.0.0.1:{remote_port}', 'root@colab-runtime']
         self.master = subprocess.Popen(command, stdout=ssh_log, stderr=ssh_log, start_new_session=True)
@@ -564,7 +570,7 @@ def stop_runtime():
     result = subprocess.run(['colab', 'status', '-s', SESSION], check=True,
                             capture_output=True, text=True, timeout=60)
     if f"Session '{SESSION}' not found." not in result.stdout:
-        raise RuntimeError('Runtime stop could not be confirmed. Run colab stop -s strata-qwen manually.')
+        raise RuntimeError(f'Runtime stop could not be confirmed. Run colab stop -s {SESSION} manually.')
     say('runtime停止を確認しました。')
 
 
@@ -614,12 +620,14 @@ def interrupted(signum, frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['start', 'stop', 'codex', 'client', 'status', 'doctor', 'check-drive'])
+    parser.add_argument('command', choices=['start', 'stop', 'codex', 'client',
+                                            'status', 'doctor', 'check-drive'])
     parser.add_argument('--port', type=int, default=8085)
     parser.add_argument('--context', type=int, choices=[32768, 65536, 131072, 262144], default=262144)
     parser.add_argument('--data-dir', default='/content/drive/MyDrive/Strata-data')
-    parser.add_argument('--variant', help='Model variant: standard or uncensored (default from manifest.json)')
-    parser.add_argument('--max-hours', type=float, default=4.0, help='Hard runtime lifetime, including setup (default 4 hours)')
+    parser.add_argument('--variant', help='Model variant (default from manifest)')
+    parser.add_argument('--max-hours', type=float,
+                        help='Optional hard runtime lifetime, including setup (default: no local time limit)')
     parser.add_argument('--startup-minutes', type=float, default=180.0)
     parser.add_argument('--flush-minutes', type=float, default=1440.0,
                         help='Drive flush wait (default 24 hours, as in Colab; failure preserves runtime; extra to max-hours)')
@@ -636,12 +644,14 @@ def main():
         extra = extra[1:]
     if extra and args.command not in ('client', 'codex'):
         parser.error('Extra arguments are supported only after client/codex --')
-    if not 1 <= args.port <= 65535 or args.max_hours <= 0 or args.startup_minutes <= 0 or args.flush_minutes <= 0:
+    if (not 1 <= args.port <= 65535 or
+            (args.max_hours is not None and args.max_hours <= 0) or
+            args.startup_minutes <= 0 or args.flush_minutes <= 0):
         parser.error('port and time limits must be positive and valid')
     data = Path(args.data_dir)
     if '..' in data.parts or not data.is_relative_to('/content/drive/MyDrive'):
         parser.error('--data-dir must be within /content/drive/MyDrive')
-    STATE.mkdir(mode=0o700, exist_ok=True)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     STATE.chmod(0o700)
     if args.command == 'doctor':
         say('Required tools: ' + ', '.join(f'{name}={shutil.which(name) or "MISSING"}' for name in ('colab', 'ssh', 'ssh-keygen', 'codex')))
@@ -649,7 +659,8 @@ def main():
         variant, profile = select_variant(args.variant)
         say('Model variants: ' + ', '.join(sorted(manifest()['variants'])))
         say(f'Selected variant: {variant} ({profile["model"]})')
-        say('GGUF bytes: ' + str(sum(x['size'] for x in profile['files'][:2])))
+        say('Model bytes: ' + str(sum(x['size'] for x in profile['files']
+                                     if x.get('fetch') == 'huggingface')))
         catalog(args.context, profile)
         say('Codex model catalog generated; no runtime allocated.')
         return 0
@@ -668,8 +679,8 @@ def main():
         if args.variant and args.variant != running:
             raise RuntimeError(f'稼働中の変種は {running} です。{args.variant} を使うには先に stop して起動し直す。')
         context = info['max_context']
-        catalog(context, profile)
         say('接続先の変種: ' + running)
+        catalog(context, profile)
         return subprocess.call(codex_command(args.port, context, extra, profile))
     lock = (STATE / 'session.lock').open('a+')
     try:
@@ -684,7 +695,8 @@ def main():
                                      'flush_minutes': args.flush_minutes}))
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(sig, interrupted)
-    signal.alarm(max(1, int(args.max_hours * 3600)))
+    if args.max_hours is not None:
+        signal.alarm(max(1, int(args.max_hours * 3600)))
     result = 0
     try:
         if args.command == 'check-drive':
@@ -694,11 +706,12 @@ def main():
         child = None
         if args.command == 'codex':
             child = subprocess.Popen(codex_command(args.port, args.context, extra, session.profile))
-            session.children.append(child)
         else:
             say(f'このターミナルは起動したまま使います。Ctrl+C または別ターミナルの {LLM_COMMAND} colab qwen stop で終了。')
             say(f'Codex: {LLM_COMMAND} colab qwen client -- [Codex arguments]')
             say(f'起動した変種: {session.variant} ({session.profile["model"]})')
+        if child is not None:
+            session.children.append(child)
         while True:
             if session.master.poll() is not None:
                 raise RuntimeError('SSH tunnel closed; stopping runtime.')
