@@ -1,8 +1,6 @@
 """Context limits, restart behavior, launch propagation and API compatibility."""
 
 import asyncio
-import importlib.util
-import json
 import shutil
 import shlex
 import sys
@@ -168,45 +166,6 @@ class ContextTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 await self.manager._effective_context_length(131072), 65536
             )
-
-
-class StrataContextTest(unittest.TestCase):
-    def test_chat_launcher_preserves_installed_and_codex_configs(self):
-        path = Path(__file__).resolve().parents[2] / "qwen3.8-flash-next/chat_server.py"
-        spec = importlib.util.spec_from_file_location("strata_chat_launcher", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "strata").mkdir()
-            (root / "qwen3.8-flash-next").mkdir()
-            (root / "qwen3.8-flash-next/model.toml").write_text(
-                "default_context_length = 131072\nmax_context_length = 262144\n"
-            )
-            original = {
-                "args": ["--max-context", "32768", "--kv", "int8"],
-                "env": {"HEADROOM": "6"},
-            }
-            base = root / "strata/strata-sc117-iq3_xxs.json"
-            base.write_text(json.dumps(original))
-            codex = root / "strata/strata-codex-sc117-iq3_xxs.json"
-            codex.write_text('{"separate": true}')
-            with (
-                patch.object(module, "ROOT", root),
-                patch.dict(module.os.environ, {"CTX_SIZE": "262144"}),
-                patch.object(module.os, "execv") as execute,
-            ):
-                module.main()
-                execute.assert_called_once()
-            result = json.loads(
-                (root / "strata/strata-chat-sc117-iq3_xxs.json").read_text()
-            )
-            self.assertEqual(
-                result["args"], ["--max-context", "262144", "--kv", "int8"]
-            )
-            self.assertEqual(result["env"], original["env"])
-            self.assertEqual(json.loads(base.read_text()), original)
-            self.assertEqual(codex.read_text(), '{"separate": true}')
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 **チャット、画像への質問、ウェブ検索、音声会話、音声作品制作、ローカルモデルでの Codex を、一つの作業環境で。**
 
-WSL2 + Dev Container 上で、llama.cpp・Prism ML・Strata を使って LLM を動かすためのリポジトリです。
+WSL2 + Dev Container 上で、llama.cpp・Prism ML を使って LLM を動かすためのリポジトリです。
 ブラウザからモデルを切り替える `llm-chat`、Irodori / Qwen3-TTS による `voice-synthesize`、
 起動スクリプト・設定・導入と運用の記録をまとめています。
 
@@ -11,17 +11,17 @@ WSL2 + Dev Container 上で、llama.cpp・Prism ML・Strata を使って LLM を
 > **このリポジトリの範囲**
 >
 > ソースコードと設定・手順書を管理しています。モデルの重み、推論エンジン本体、音声データは別途取得します。
-> 以下は 2026-10-13 時点の構成です。
+> 以下は 2026-10-31 時点の構成です。
 
 ## できること
 
 | 入口 | 主な機能 | 詳細 |
 | --- | --- | --- |
-| **チャット** · `localhost:5070` | 4 モデルの切り替え、思考モード・コンテキスト長の調整、会話履歴の保存と再開 | [llm-chat](llm-chat/README.md) |
+| **チャット** · `localhost:5070` | 3 モデルの切り替え、思考モード・コンテキスト長の調整、会話履歴の保存と再開 | [llm-chat](llm-chat/README.md) |
 | **画像・ウェブ検索** · チャット内 | 画像の添付・貼り付け、必要に応じた検索とページ取得、出典付きの回答 | [画像添付](llm-chat/README.md#画像添付) / [ウェブ検索](docs/03-web-search.md) |
 | **音声会話** · チャット内 | マイク録音の文字起こし、AivisSpeech / VOICEVOX / Irodori による読み上げ、声ライブラリ | [音声チャット](docs/06-voice-chat.md) / [Irodori](docs/08-irodori-tts.md) |
 | **音声作品制作** · `localhost:5080` | 声の説明や参照 WAV から長文合成、複数話者の原稿、作品の保存・再制作・ZIP 出力 | [voice-synthesize](voice-synthesize/README.md) |
-| **ローカル Codex** · ターミナル | Flash Next / Qwen3.5-9B / Bonsai 2 を専用プロファイルで利用、検索 MCP と入出力の全文記録 | [Codex 連携](codex/README.md) |
+| **ローカル Codex** · ターミナル | Qwen3.5-9B / Bonsai 2 を専用プロファイルで利用、検索 MCP と入出力の全文記録 | [Codex 連携](codex/README.md) |
 | **リソース監視** · `localhost:5090` | ローカル・ColabのCPU / GPU / RAM / VRAM / ディスク / 温度と、モデル情報・トークン速度を一覧表示 | [LLM Observatory](resource-dashboard/README.md) |
 
 ## 起動コマンド
@@ -34,8 +34,8 @@ WSL2 + Dev Container 上で、llama.cpp・Prism ML・Strata を使って LLM を
 | 音声作品UI | `./llm studio` |
 | リソース監視 | `./llm dashboard` |
 | 起動設定のあるローカルモデル一覧 | `./llm model` |
-| チャット用モデルAPI | `./llm model qwen3.5-9b`、`./llm model gemma4-26b-a4b`、`./llm model ternary-bonsai-2-27b-abliterated`、`./llm model qwen3.8-flash-next` |
-| ローカルCodex用API | `./llm codex flash-next`、`./llm codex qwen-9b`、`./llm codex bonsai` |
+| チャット用モデルAPI | `./llm model qwen3.5-9b`、`./llm model gemma4-26b-a4b`、`./llm model ternary-bonsai-2-27b-abliterated` |
+| ローカルCodex用API | `./llm codex qwen-9b`、`./llm codex bonsai` |
 | Colab | `./llm colab qwen codex`、`./llm colab glm codex --variant full` |
 | 音声バックエンド単体 | `./llm voice aivisspeech`、`./llm voice voicevox`、`./llm voice irodori`、`./llm voice qwen` |
 
@@ -54,12 +54,10 @@ Python 環境とアプリの起動には `uv` を使います。ハードウェ�
 | --- | --- | --- |
 | Qwen3.5 / Gemma 4 のチャット | llama.cpp、選んだモデルの GGUF、画像エンコーダー | [モデルのセットアップ](docs/01-setup-models.md) |
 | Bonsai Abliterated のチャット | Prism ML 版 llama.cpp、PQ2_0 の GGUF、画像エンコーダー | [Prism ML fork の導入](docs/01-setup-models.md#bonsai-2-専用の-prism-ml-fork) |
-| Flash Next のチャット・Codex | Strata、SC117 IQ3_XXS、MTP、画像エンコーダー | [Strata の導入・運用](docs/07-strata.md) |
 | 録音・読み上げ | faster-whisper のモデル、使う音声エンジンと音声モデル | [音声チャットの導入](docs/06-voice-chat.md) |
 | Irodori / Qwen の音声制作 | 各 TTS の専用ランタイムとモデル | [Irodori](docs/08-irodori-tts.md) / [Qwen3-TTS](docs/09-qwen-tts.md) |
 
-セットアップ文書には過去に使ったモデルの手順・実測も残っています。現在保持している LLM は [下の 4 モデル](#現在の-llm) です。
-Flash Next の `setup.sh` は既存の Strata・MTP・画像モデルがある環境向けなので、新規導入では Strata の手順から始めてください。
+セットアップ文書には過去に使ったモデルの手順・実測も残っています。現在保持している LLM は [下の 3 モデル](#現在の-llm) です。
 
 ### チャットを開く
 
@@ -114,41 +112,36 @@ uv run codex/setup.py
 ```bash
 # ターミナル 1: ローカルモデルのサーバー
 cd /workspace/LLM
-./llm codex flash-next
+./llm codex qwen-9b
 ```
 
 ```bash
 # ターミナル 2: Codex に作業させたいディレクトリで実行
-codex -p flash-next
+codex -p qwen-9b
 ```
 
-`codex -p flash-next` はローカルの Flash Next を使い、通常の `codex` は GPT を使います。
-**[API 監視画面](http://localhost:8080/api-monitor)** で入力・思考テキスト・応答を確認できます。
-Qwen3.5-9B は `./llm codex qwen-9b` と `codex -p qwen-9b` で利用できます。Codex用コンテキストは131,072トークンです。旧 `codex -p qwen` は Flash Next の互換名です。
+`codex -p qwen-9b` はローカルの Qwen3.5-9B を使い、通常の `codex` は GPT を使います。Codex用コンテキストは131,072トークンです。
 Bonsai 2 は `./llm codex bonsai` と `codex -p bonsai` で利用できます。Codex用コンテキストは98,304トークンです。
 設定と記録の詳細は [Codex の README](codex/README.md) を参照してください。
 
 ## 現在の LLM
 
 各モデルの `model.toml` がチャット UI の一覧と既定コンテキスト長を定義しています。
-現在の 4 モデルはいずれも画像入力に対応しています。
+現在の 3 モデルはいずれも画像入力に対応しています。
 
 | モデル | 量子化・種類 | 推論エンジン / 配置 | チャットの既定コンテキスト |
 | --- | --- | --- | ---: |
 | **Qwen3.5-9B** | UD-Q5_K_XL · Dense 9B | llama.cpp / 全層 GPU | 32K |
 | **Gemma 4 26B-A4B** | UD-Q4_K_XL · MoE 26B / active 4B | llama.cpp / GPU + CPU | 32K |
 | **Ternary Bonsai 2 27B Abliterated** | Hikari07jp v0.1 · PQ2_0 · Dense 27B | Prism ML fork / 全層 GPU を優先 | 16K |
-| **Qwen3.8 Flash Next 125B SC117** | Abliterated IQ3_XXS · MoE 125B / active 6B | Strata resident / GPU + RAM + SSD | 128K |
 
 1K は 1024 トークンです。UI では最大 256K まで指定できますが、対応上限はこの PC での動作を保証する値ではありません。
-Flash Next は統合 UI 経由で 128K・192K の起動と短い応答を確認済みで、256K の実機動作は未検証です。
-Codex 用 Flash Next の設定は別管理で 128K。詳細は [コンテキスト長](llm-chat/README.md#コンテキスト長) を参照してください。
+詳細は [コンテキスト長](llm-chat/README.md#コンテキスト長) を参照してください。
 
 > **GPU の使い分け**
 >
 > この VRAM 12GB 構成では LLM は 1 モデルずつ使い、チャット用と Codex 用のサーバーも切り替えて利用します。
 > AivisSpeech / VOICEVOX / Irodori Small-MF の会話用読み上げは CPU、Irodori Large / Qwen3-TTS の声作成・作品合成は GPU を使います。
-> Flash Next と CPU 音声の併用でも RAM 使用量は増えるため、実測条件は [Strata](docs/07-strata.md) と [音声チャット](docs/06-voice-chat.md) を参照してください。
 
 ## 構成
 
@@ -156,11 +149,11 @@ Codex 用 Flash Next の設定は別管理で 128K。詳細は [コンテキス�
 flowchart LR
     Browser["ブラウザ"] --> Chat["llm-chat :5070"]
     Browser --> Studio["voice-synthesize :5080"]
-    Chat --> Models["llama.cpp / Prism ML / Strata<br/>LLM API :5071"]
+    Chat --> Models["llama.cpp / Prism ML<br/>LLM API :5071"]
     Chat --> Search["ウェブ検索・ページ取得"]
     Chat --> Speech["CPU 音声<br/>文字起こし・読み上げ"]
     Studio --> TTS["GPU 音声<br/>Irodori Large / Qwen3-TTS"]
-    Codex["Codex CLI"] --> Local["Flash Next / Strata<br/>Responses API :8080"]
+    Codex["Codex CLI"]
     Codex --> Local9["Qwen3.5-9B / llama.cpp<br/>Responses API :8083"]
     Codex --> Bonsai["Bonsai 2 / Prism<br/>Responses API :8081"]
 ```
@@ -179,11 +172,9 @@ LLM/
 ├── qwen3.5-9b/                       モデル設定・起動スクリプト
 ├── gemma4-26b-a4b/                    モデル設定・起動スクリプト
 ├── ternary-bonsai-2-27b-abliterated/   モデル設定・起動スクリプト
-├── qwen3.8-flash-next/                Strata のチャット・Codex 用ラッパー
 ├── llama.cpp/                        共有推論エンジンのラッパー
 ├── llama-prism/                      Bonsai 専用エンジンのラッパー
-├── strata/                           取得・ビルドした Strata（Git 管理外）
-├── Strata-data/                      Flash Next・MTP 等（Git 管理外）
+├── strata/                           他の連携が参照する Strata のPythonコード・環境（Git 管理外）
 ├── aivisspeech/・voicevox/            CPU 読み上げエンジンの起動スクリプト
 ├── irodori-tts/・qwen-tts/            音声モデルの導入・バックエンド
 ├── llm                              サーバー・Colab runtimeの共通起動コマンド
@@ -215,11 +206,11 @@ LLM/
 | データ | 保存先 | Git 管理 |
 | --- | --- | --- |
 | ソース、起動スクリプト、`model.toml`、ロックファイル、手順書 | 各アプリ・モデルのディレクトリ | 対象 |
-| ダウンロードした重み・推論エンジン・TTS ランタイム | `models/`、`bin/`、`runtime/`、`Strata-data/` など | 対象外 |
+| ダウンロードした重み・推論エンジン・TTS ランタイム | `models/`、`bin/`、`runtime/` など | 対象外 |
 | 保存した会話（JSON / Markdown） | `llm-chat/history/` | 対象外 |
 | 会話用の声ライブラリ | `llm-chat/voice-library/` | 対象外 |
 | 音声作品（WAV・原稿・設定・参照音声・ZIP） | `voice-synthesize/productions/` | 対象外 |
-| Codex の入力・応答記録 | `qwen3.8-flash-next/codex-traces/` | 対象外 |
+| 過去のFlash Nextの入力・応答記録 | `qwen3.8-flash-next/codex-traces/` | 対象外 |
 | Qwen3.5-9B Codex の入力・応答記録 | `qwen3.5-9b/codex-traces/` | 対象外 |
 | Bonsai Codex の入力・応答記録 | `ternary-bonsai-2-27b-abliterated/codex-traces/` | 対象外 |
 

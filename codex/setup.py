@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["tomlkit>=0.13,<1"]
 # ///
-"""Install local Flash Next, Qwen3.5-9B and Bonsai profiles; preserve GPT defaults."""
+"""Install local Qwen3.5-9B and Bonsai profiles; preserve GPT defaults."""
 
 from __future__ import annotations
 
@@ -18,10 +18,9 @@ import tomlkit
 
 SOURCE = Path(__file__).resolve().parent
 MODEL = "qwen3.8-flash-next-sc117-abliterated-iq3_xxs"
-PROFILES = (("flash-next", "models.json", "flash-next-models.json"),
-            ("qwen", "models.json", "flash-next-models.json"),
-            ("qwen-9b", "qwen-9b-models.json", "qwen-9b-models.json"),
+PROFILES = (("qwen-9b", "qwen-9b-models.json", "qwen-9b-models.json"),
             ("bonsai", "bonsai-models.json", "bonsai-models.json"))
+RETIRED = ("flash-next.config.toml", "qwen.config.toml", "flash-next-models.json")
 LOCAL_KEYS = (
     "model",
     "model_provider",
@@ -97,7 +96,7 @@ def main():
     )
     backup.mkdir(parents=True)
     legacy = root / "qwen-local.config.toml"
-    originals = [path, legacy]
+    originals = [path, legacy, *(root / name for name in RETIRED)]
     for name, _, filename in PROFILES:
         originals.extend((root / f"{name}.config.toml", root / filename))
     for original in originals:
@@ -139,11 +138,7 @@ def main():
         catalog = json.loads((SOURCE / source_catalog).read_text())
         catalog["models"][0].update(instructions)
         # Keep manually added project trust, providers and MCP servers.
-        previous_profile = profile_path
-        if name == "flash-next" and not previous_profile.is_file():
-            # Carry project trust and user MCP settings across the renamed profile.
-            previous_profile = root / "qwen.config.toml"
-        profile = tomlkit.parse(previous_profile.read_text()) if previous_profile.is_file() else tomlkit.document()
+        profile = tomlkit.parse(profile_path.read_text()) if profile_path.is_file() else tomlkit.document()
         for key, value in tomlkit.parse(template).items():
             if isinstance(value, dict) and key in profile:
                 if key in ("model_providers", "mcp_servers"):
@@ -169,12 +164,13 @@ def main():
     write_atomic(path, base)
     if legacy.is_file():
         legacy.unlink()
+    for name in RETIRED:
+        (root / name).unlink(missing_ok=True)
     print(
         f"Default: {old.get('model', 'Codex built-in default')} ({old.get('model_provider', 'openai')})"
     )
     print("All local profiles: installed Codex bundled GPT instructions; local_web_search MCP")
-    print("qwen is a compatibility alias for flash-next; qwen-9b selects Qwen3.5-9B")
-    for name in ("flash-next", "qwen-9b", "bonsai"):
+    for name in ("qwen-9b", "bonsai"):
         profile = tomlkit.parse((root / f"{name}.config.toml").read_text())
         print(f"{name}: context {profile['model_context_window']}; auto compact "
               f"{profile['model_auto_compact_token_limit']}; reasoning {profile['model_reasoning_effort']}")

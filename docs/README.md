@@ -1,6 +1,6 @@
 # ローカル LLM 環境ドキュメント
 
-WSL2 + Dev Container 上で、llama.cpp と Strata を使ってローカル LLM を動かし、
+WSL2 + Dev Container 上で、llama.cpp と Prism ML 版を使ってローカル LLM を動かし、
 統合チャット UI・ウェブ検索・Codex 連携まで行うための構築記録。
 
 ## 環境
@@ -24,9 +24,7 @@ WSL2 + Dev Container 上で、llama.cpp と Strata を使ってローカル LLM 
 │   ├── llama-server      LD_LIBRARY_PATH を設定するラッパー
 │   └── VERSION
 ├── llama-prism/          Bonsai 2 専用の Prism ML fork (CUDA 12.8, b10735)
-├── strata/              Qwen3.8 Flash Next 用 Strata (CUDA 13.0)
-├── Strata-data/         Flash Next SC117 IQ3_XXS、共用MTP、画像エンコーダー
-├── qwen3.8-flash-next/   統合 UI から Strata を起動するラッパー
+├── strata/              他の連携が参照するPythonコード・環境
 ├── ternary-bonsai-2-27b-abliterated/ Hikari07jp v0.1 PQ2_0 (7.21GB) + mmproj
 ├── gemma4-26b-a4b/       MoE 26B/A4B  UD-Q4_K_XL (17.01GB)
 ├── qwen3.5-9b/           Dense 9B     UD-Q5_K_XL (6.74GB)
@@ -46,9 +44,9 @@ WSL2 + Dev Container 上で、llama.cpp と Strata を使ってローカル LLM 
 cd /workspace/LLM && ./llm chat
 
 # Codex からローカル LLM を使う
-./llm codex flash-next                         # ターミナル 1
-codex -p flash-next                         # ターミナル 2（通常のcodexはGPT）
-# Qwen3.5-9Bはサーバー・プロファイルをともにqwen-9b、Bonsaiはbonsaiへ切り替える
+./llm codex qwen-9b                         # ターミナル 1
+codex -p qwen-9b                           # ターミナル 2（通常のcodexはGPT）
+# Bonsaiはサーバー・プロファイルをともにbonsaiへ切り替える
 ```
 
 チャット、モデルAPI、音声、監視、Colabはすべてリポジトリ直下の [共通起動コマンド](../README.md#起動コマンド) から呼び出せる。従来の個別スクリプトも引き続き利用できる。
@@ -56,16 +54,16 @@ codex -p flash-next                         # ターミナル 2（通常のcodex
 > VRAM 12GB では **同時に 1 モデルしか載らない**。チャット UI と Codex 用サーバーは同時に使わないこと。
 
 Bonsai 2 Abliteratedは Prism ML fork を使い、既定コンテキストは VRAM を考慮して 16K。
-Hikari07jp 版は v0.1 プレビュー。Bonsai 2 と Flash Next の思考切替は `reasoning_effort` に合わせている。
+Hikari07jp 版は v0.1 プレビュー。Bonsai 2 の思考切替は `reasoning_effort` に合わせている。
 
-2026-10-07にQwen3.6-35B-A3B、Qwen3.8-27B、Bonsai通常版、Dolphinを削除し、現在のLLMは上記4モデル。Bonsaiの画像エンコーダーは改変版の`models/`に移した。音声はIrodori会話用Small-MF・作品用Large BF16・共有codecとQwen-TTSを保持し、比較用Small RFとLarge変換元FP32だけを整理した。[削除結果と容量](10-storage-audit.md#削除実施結果)
+2026-10-31にFlash Nextのローカル重みと起動経路を削除し、現在のLLMはQwen3.5-9B、Gemma 4、Bonsai Abliteratedの3モデル。過去の容量整理は[削除結果と容量](10-storage-audit.md#削除実施結果)を参照。
 
 ## ドキュメント一覧
 
 1. [01-setup-models.md](01-setup-models.md) — llama.cpp 導入、Hugging Face からのモデル取得、`serve.sh`、性能実測
 2. [02-chat-ui.md](02-chat-ui.md) — 統合チャット UI の構成、API、主要な関数/メソッド、会話履歴
 3. [03-web-search.md](03-web-search.md) — ウェブ検索 (検索拡張生成) の仕組み、プロバイダ抽象化、思考ループ対策
-4. [04-codex.md](04-codex.md) — Strata / Flash Nextを使うCodex CLI、sandboxネット接続、コンテキスト
+4. [04-codex.md](04-codex.md) — 過去のStrata / Flash Nextを使うCodex CLIの構築記録
 5. [05-operations.md](05-operations.md) — 運用・ログ・メモリ・トラブルシューティング
 6. [06-voice-chat.md](06-voice-chat.md) — Dev Container 内の AivisSpeech、録音、文字起こし、読み上げ
 7. [07-strata.md](07-strata.md) — Qwen3.8 Flash Next SC117 IQ3_XXS、Strataの導入と実測、起動手順

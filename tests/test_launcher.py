@@ -30,7 +30,7 @@ class LauncherTests(unittest.TestCase):
         for name in (
             "aivisspeech/serve.sh", "voicevox/serve.sh", "irodori-tts/serve.sh",
             "qwen-tts/serve.sh", "qwen3.5-9b/serve.sh",
-            "qwen3.5-9b/serve-codex.sh", "qwen3.8-flash-next/serve-codex.sh",
+            "qwen3.5-9b/serve-codex.sh",
             "ternary-bonsai-2-27b-abliterated/serve-codex.sh",
         ):
             path = self.root / name
@@ -55,8 +55,6 @@ class LauncherTests(unittest.TestCase):
             (("studio",), self.binary / "uv", ("run", "voice-synthesize")),
             (("dashboard",), self.binary / "python3", ("-B", str(self.root / "resource-dashboard/server.py"))),
             (("model", "qwen3.5-9b"), self.root / "qwen3.5-9b/serve.sh", ()),
-            (("codex", "flash-next"), self.root / "qwen3.8-flash-next/serve-codex.sh", ()),
-            (("codex", "qwen"), self.root / "qwen3.8-flash-next/serve-codex.sh", ()),
             (("codex", "qwen-9b"), self.root / "qwen3.5-9b/serve-codex.sh", ()),
             (("codex", "bonsai"), self.root / "ternary-bonsai-2-27b-abliterated/serve-codex.sh", ()),
             (("colab", "qwen", "codex"), self.binary / "python3", (str(self.root / "codex/colab-qwen/session.py"),)),
@@ -122,6 +120,7 @@ class LauncherTests(unittest.TestCase):
     def test_invalid_or_unsafe_targets_never_dispatch(self):
         for command in (("model", "../other"), ("model", "unknown"),
                         ("codex",), ("codex", "other"),
+                        ("codex", "flash-next"), ("codex", "qwen"),
                         ("colab", "other"), ("voice", "other"), ("other",)):
             with self.subTest(command=command):
                 result = self.launch(*command)

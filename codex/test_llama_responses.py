@@ -11,7 +11,6 @@ from pathlib import Path
 
 from llama_responses import ROOT, chat_request, make_handler, response_events
 
-sys.path.insert(0, str(ROOT / "qwen3.8-flash-next"))
 from trace_server import TraceStore, tracing_handler
 from bonsai_server import check_port
 

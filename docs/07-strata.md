@@ -1,5 +1,7 @@
 # 07. Qwen3.8 Flash Next と Strata
 
+> Flash Nextのローカルモデルデータと起動経路は2026-10-31に削除済み。以下は導入・実測の過去の記録であり、記載のFlash Next用スクリプトは現在存在しない。Strata本体は他の連携のため保持している。
+
 Qwen3.8 Flash Next の SC117 Abliterated IQ3_XXS 版を [Strata](https://github.com/Niko1221/Strata) で動かす。
 低RAM常駐モードで、GPUに置くエキスパートを除いた分を RAM に保持する。
 大きな n-gram テーブルは SSD 上の GGUF を参照するので、12GB VRAM でも実行できる。

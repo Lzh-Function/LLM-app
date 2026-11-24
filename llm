@@ -77,10 +77,9 @@ case "$service" in
         profile="${1:-}"
         [[ $# -gt 0 ]] && shift
         case "$profile" in
-            flash-next|qwen) exec bash "$LLM_ROOT/qwen3.8-flash-next/serve-codex.sh" "$@" ;;
             qwen-9b) exec bash "$LLM_ROOT/qwen3.5-9b/serve-codex.sh" "$@" ;;
             bonsai) exec bash "$LLM_ROOT/ternary-bonsai-2-27b-abliterated/serve-codex.sh" "$@" ;;
-            *) fail 'Choose codex flash-next, qwen-9b, or bonsai.' ;;
+            *) fail 'Choose codex qwen-9b or bonsai.' ;;
         esac
         ;;
     colab)

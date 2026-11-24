@@ -1,6 +1,6 @@
 # 01. llama.cpp とモデルのセットアップ
 
-2026-10-07の容量整理後、現在保持するLLMはFlash Next、Gemma 4、Qwen3.5-9B、Bonsai Abliteratedの4つ。以下には削除したモデルの導入・性能測定も履歴として残している。現在の構成は[一覧](README.md)、整理の実施結果は[容量調査](10-storage-audit.md#削除実施結果)を参照。
+2026-10-31にFlash Nextのローカル重みと起動経路を削除した。現在保持するLLMはGemma 4、Qwen3.5-9B、Bonsai Abliteratedの3つ。以下には削除したモデルの導入・性能測定も履歴として残している。現在の構成は[一覧](../README.md#現在の-llm)、整理の実施結果は[容量調査](10-storage-audit.md#削除実施結果)を参照。
 
 ## 1. モデル選定の考え方
 
@@ -20,7 +20,7 @@
 | `ternary-bonsai-2-27b-abliterated` | Hikari07jp v0.1 | Dense 27B | PQ2_0 | 7.21GB | Prism ML fork / GPU |
 | `qwen3.8-flash-next` | Qwen3.8 Flash Next SC117 Abliterated | MoE 125B / active 6B | IQ3_XXS | 約76.14GB | Strata resident / GPU + RAM + SSD |
 
-Flash Next は専用エンジン Strata を使うため、[07-strata.md](07-strata.md) の手順を参照。
+Flash Nextの過去の導入手順は[07-strata.md](07-strata.md)を参照。
 
 ## 2. llama.cpp (推論エンジン) の導入
 

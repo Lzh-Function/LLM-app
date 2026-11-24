@@ -1,5 +1,7 @@
 # 04. Codex CLIとQwen3.8 Flash Next / Strata
 
+> Flash Nextのローカルモデルデータと起動経路は2026-10-31に削除済み。以下のFlash Next関連の設定と実測は過去の記録。現在のローカルCodex連携は[Codex README](../codex/README.md)を参照。
+
 Codexの既定モデルは従来のGPT（この環境では`gpt-6.1-sol`）。
 Qwen3.5-9Bは`./llm codex qwen-9b`と`codex -p qwen-9b`で使う。[設定・実測](12-codex-qwen-9b.md)を参照。
 セットアップはBonsai用の`codex -p bonsai`も導入する。Bonsaiの96K設定と実測は[11-codex-bonsai.md](11-codex-bonsai.md)を参照。

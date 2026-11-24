@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import json
 import os
@@ -12,15 +13,28 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "qwen3.8-flash-next"))
-from codex_server import unload_chat
 from trace_server import Tee, TraceStore, private_file, tracing_handler
 from llama_responses import make_handler
+
+
+def unload_chat():
+    request = urllib.request.Request("http://127.0.0.1:5070/api/unload", method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=60) as response:
+            state = json.load(response)
+        if state.get("active") is not None or state.get("status") != "stopped":
+            raise SystemExit("llm-chatのLLMアンロードを確認できません")
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, OSError) and exc.reason.errno == errno.ECONNREFUSED:
+            return
+        raise SystemExit(f"llm-chatのLLMを停止できません: {exc}") from exc
 
 
 def check_port(port):

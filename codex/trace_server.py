@@ -1,4 +1,4 @@
-"""Persist Codex API traffic while keeping Strata's HTTP and streaming behavior."""
+"""Persist local Codex API traffic and streaming responses."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-TASK_DIR = Path(__file__).resolve().parent
-ROOT = TASK_DIR.parent
 API_PATHS = {"/v1/responses", "/v1/chat/completions", "/v1/messages"}
 
 
@@ -248,32 +246,3 @@ class Tee:
 
     def __getattr__(self, name):
         return getattr(self.terminal, name)
-
-
-def main():
-    sys.path.insert(0, str(ROOT / "strata"))
-    from serve import server
-
-    root = Path(os.environ.get("CODEX_TRACE_DIR", str(TASK_DIR / "codex-traces")))
-    store = TraceStore(root)
-    factory = server.make_handler
-    server.make_handler = lambda svc: tracing_handler(factory(svc), store)
-    os.environ["STRATA_DEBUG"] = "1"  # Strata also logs generated text before API parsing.
-    log = private_file(TASK_DIR / "server-codex.log")
-    lock = threading.Lock()
-    old_stdout, old_stderr = sys.stdout, sys.stderr
-    sys.stdout, sys.stderr = Tee(old_stdout, log, lock), Tee(old_stderr, log, lock)
-    try:
-        port = sys.argv[sys.argv.index("--port") + 1] if "--port" in sys.argv else "8095"
-        print(f"[codex trace] Monitor: http://127.0.0.1:{port}/api-monitor", flush=True)
-        print(f"[codex trace] Full files: {store.session}", flush=True)
-        print(f"[codex trace] Live log: {root / 'live.log'}", flush=True)
-        return server.main()
-    finally:
-        sys.stdout, sys.stderr = old_stdout, old_stderr
-        log.close()
-        store.close()
-
-
-if __name__ == "__main__":
-    sys.exit(main())

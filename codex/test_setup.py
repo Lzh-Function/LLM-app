@@ -1,4 +1,4 @@
-"""Check that installing Qwen never makes it the default or loses unrelated settings."""
+"""Check local Codex profiles and retirement of Flash Next settings."""
 
 import json
 import subprocess
@@ -35,10 +35,11 @@ class SetupTest(unittest.TestCase):
         )
         other = self.root / "review.config.toml"
         other.write_text('model = "gpt-6.1-sol"\n')
-        (self.root / "qwen.config.toml").write_text(
+        (self.root / "qwen-9b.config.toml").write_text(
             '[projects."/tmp/qwen-project"]\ntrust_level = "trusted"\n'
             '[mcp_servers.other]\ncommand = "other-tool"\n'
         )
+        (self.root / "qwen.config.toml").write_text('model = "old-flash-next"\n')
         (self.root / "bonsai.config.toml").write_text(
             '[projects."/tmp/bonsai-project"]\ntrust_level = "trusted"\n'
             '[mcp_servers.other]\ncommand = "other-tool"\n'
@@ -56,12 +57,11 @@ class SetupTest(unittest.TestCase):
         before = (self.root / "config.toml").read_text()
         self.install()
         self.assertEqual((self.root / "config.toml").read_text(), before)
-        profile = tomllib.loads((self.root / "qwen.config.toml").read_text())
-        renamed = tomllib.loads((self.root / "flash-next.config.toml").read_text())
-        self.assertEqual(renamed["model"], MODEL)
-        self.assertEqual(renamed["projects"], profile["projects"])
-        self.assertEqual(renamed["mcp_servers"], profile["mcp_servers"])
-        self.assertEqual(profile["model"], MODEL)
+        profile = tomllib.loads((self.root / "qwen-9b.config.toml").read_text())
+        self.assertFalse((self.root / "qwen.config.toml").exists())
+        self.assertFalse((self.root / "flash-next.config.toml").exists())
+        self.assertFalse((self.root / "flash-next-models.json").exists())
+        self.assertEqual(profile["model"], "qwen3.5-9b")
         self.assertEqual(profile["model_context_window"], 131072)
         self.assertEqual(profile["model_auto_compact_token_limit"], 98304)
         self.assertFalse(profile["features"]["apps"])
@@ -79,7 +79,7 @@ class SetupTest(unittest.TestCase):
             check=True, capture_output=True, text=True,
         ).stdout)
         standard = next(m for m in bundled["models"] if m["slug"] == "gpt-6.1-sol")
-        local = json.loads((self.root / "flash-next-models.json").read_text())["models"][0]
+        local = json.loads((self.root / "qwen-9b-models.json").read_text())["models"][0]
         for key in ("base_instructions", "model_messages"):
             self.assertEqual(local[key], standard[key])
         self.assertNotIn("model_catalog_json", result)
@@ -108,7 +108,7 @@ class SetupTest(unittest.TestCase):
         for key in ("base_instructions", "model_messages"):
             self.assertEqual(model9[key], standard[key])
 
-    def test_named_flash_profile_keeps_its_own_settings(self):
+    def test_retired_flash_profiles_are_backed_up_and_removed(self):
         (self.root / "flash-next.config.toml").write_text(
             '[projects."/tmp/flash"]\ntrust_level = "trusted"\n'
         )
@@ -116,9 +116,13 @@ class SetupTest(unittest.TestCase):
             '[projects."/tmp/legacy"]\ntrust_level = "trusted"\n'
         )
         self.install()
-        renamed = tomllib.loads((self.root / "flash-next.config.toml").read_text())
+        self.assertFalse((self.root / "flash-next.config.toml").exists())
+        self.assertFalse((self.root / "qwen.config.toml").exists())
+        newest = max((self.root / "config-backups").iterdir())
+        renamed = tomllib.loads((newest / "flash-next.config.toml").read_text())
+        legacy = tomllib.loads((newest / "qwen.config.toml").read_text())
         self.assertIn("/tmp/flash", renamed["projects"])
-        self.assertNotIn("/tmp/legacy", renamed["projects"])
+        self.assertIn("/tmp/legacy", legacy["projects"])
 
     def test_migrate_global_qwen_restores_gpt_and_keeps_new_settings(self):
         backup = self.root / "config-backups" / "flash-next-20261007-000000"
