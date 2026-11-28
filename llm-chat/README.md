@@ -1,6 +1,6 @@
 # llm-chat — 統合ローカル LLM チャット
 
-`/workspace/LLM/models/*/model.toml` または従来の `/workspace/LLM/*/model.toml` を持つディレクトリを LLM として自動検出し、
+`/workspace/LLM/models/*/model.toml` を持つディレクトリを LLM として自動検出し、
 ブラウザから選んだモデルを `./llm model` 経由で起動してチャットする。内部では各モデルの `serve.sh` が llama-server を実行する。
 VRAM 12GB では 1 モデルずつしか載らないため、切り替え時は前のモデルを停止してから起動する。
 

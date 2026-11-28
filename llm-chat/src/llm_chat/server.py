@@ -1,6 +1,6 @@
 """統合チャットサーバー。
 
-LLM_ROOT/models と従来の LLM_ROOT 直下の
+LLM_ROOT/models の
 model.toml を持つディレクトリを LLM として検出し、
 選択されたモデルを ./llm model 経由で内部ポートに1つだけ起動する。
 VRAM 12GB では複数モデルの同時常駐はできないため、切り替え時は
@@ -84,10 +84,10 @@ class ModelInfo:
 
 def discover_models() -> dict[str, ModelInfo]:
     models: dict[str, ModelInfo] = {}
-    paths = {path.parent.name: path for base in (LLM_ROOT, LLM_ROOT / "models")
-             for path in base.glob("*/model.toml") if (path.parent / "serve.sh").is_file()}
-    for toml_path in sorted(paths.values(), key=lambda path: path.parent.name):
+    for toml_path in sorted((LLM_ROOT / "models").glob("*/model.toml")):
         d = toml_path.parent
+        if not (d / "serve.sh").is_file():
+            continue
         meta = tomllib.loads(toml_path.read_text())
         mid = meta.get("id", d.name)
         models[mid] = ModelInfo(
@@ -273,7 +273,7 @@ class ModelManager:
                 self._log_path, self._log_offset = m.log_path, log.tell()
                 spawn = asyncio.create_task(asyncio.create_subprocess_exec(
                     "bash",
-                    str(m.dir.parent / "llm"),
+                    str(LLM_ROOT / "llm"),
                     "model",
                     m.dir.name,
                     cwd=m.dir,

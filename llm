@@ -32,31 +32,14 @@ fail() {
 list_models() {
     local path name found
     printf 'Configured local models:\n'
-    found="$(for path in "$LLM_ROOT"/models/* "$LLM_ROOT"/*; do
+    found="$(for path in "$LLM_ROOT"/models/*; do
         [[ -f "$path/model.toml" && -f "$path/serve.sh" ]] || continue
         name="${path##*/}"
         [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$name" != *..* ]] || continue
         printf '  %s\n' "$name"
-    done | LC_ALL=C sort -u)"
+    done | LC_ALL=C sort)"
     printf '%s\n' "${found:-  (none)}"
     printf '\nStart one with: ./llm model <model-id>\n'
-}
-
-model_path() {
-    local model="$1" path
-    for path in "$LLM_ROOT/models/$model" "$LLM_ROOT/$model"; do
-        if [[ -f "$path/model.toml" && -f "$path/serve.sh" ]]; then
-            printf '%s\n' "$path"
-            return
-        fi
-    done
-    return 1
-}
-
-legacy_model_path() {
-    local path="$LLM_ROOT/models/$1"
-    [[ -f "$path/serve-codex.sh" ]] || path="$LLM_ROOT/$1"
-    printf '%s\n' "$path"
 }
 
 run_agent() {
@@ -123,15 +106,16 @@ case "$service" in
         fi
         [[ "$model" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$model" != *..* ]] || fail 'Specify a model directory name.'
         shift
-        path="$(model_path "$model")" || fail "Unknown model: $model"
+        path="$LLM_ROOT/models/$model"
+        [[ -f "$path/model.toml" && -f "$path/serve.sh" ]] || fail "Unknown model: $model"
         exec bash "$path/serve.sh" "$@"
         ;;
     codex)
         profile="${1:-}"
         [[ $# -gt 0 ]] && shift
         case "$profile" in
-            qwen-9b) exec bash "$(legacy_model_path qwen3.5-9b)/serve-codex.sh" "$@" ;;
-            bonsai) exec bash "$(legacy_model_path ternary-bonsai-2-27b-abliterated)/serve-codex.sh" "$@" ;;
+            qwen-9b) exec bash "$LLM_ROOT/models/qwen3.5-9b/serve-codex.sh" "$@" ;;
+            bonsai) exec bash "$LLM_ROOT/models/ternary-bonsai-2-27b-abliterated/serve-codex.sh" "$@" ;;
             *) fail 'Choose codex qwen-9b or bonsai.' ;;
         esac
         ;;

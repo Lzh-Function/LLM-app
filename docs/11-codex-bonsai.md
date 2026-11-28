@@ -49,11 +49,11 @@ RTX 5070 12GB / RAM約47GiBで、全65層の重み、q8_0のK/Vキャッシュ�
 Qwenの`TraceStore`とHTTP記録ラッパーを再利用する。保存形式、所有者のみ読み書きできる権限、文字数制限なし、過去ログの保持は同じ。
 
 ```bash
-bash /workspace/LLM/ternary-bonsai-2-27b-abliterated/watch-codex.sh
+bash /workspace/LLM/models/ternary-bonsai-2-27b-abliterated/watch-codex.sh
 ```
 
 ```text
-ternary-bonsai-2-27b-abliterated/codex-traces/
+models/ternary-bonsai-2-27b-abliterated/codex-traces/
   live.log
   latest/ -> <UTC日時>-<PID>/
   <UTC日時>-<PID>/<リクエストID>/
@@ -117,5 +117,5 @@ Codexの3リクエストの生成速度は49.91〜52.25トークン/秒。作業
 ```bash
 python3 -m unittest discover -s codex -p test_setup.py -v
 strata/.venv/bin/python -m unittest discover -s codex -p test_llama_responses.py -v
-codex/search-mcp/.venv/bin/python -m unittest discover -s codex/search-mcp -p test_server.py -v
+agents/search-mcp/.venv/bin/python -m unittest discover -s agents/search-mcp -p test_server.py -v
 ```

@@ -389,8 +389,7 @@ class Monitor:
         self.events = {}
         self.custom = []
         self.catalog = []
-        paths = {path.parent.name: path for base in (ROOT, ROOT / 'models') for path in base.glob('*/model.toml')}
-        for path in sorted(paths.values(), key=lambda path: path.parent.name):
+        for path in sorted((ROOT / 'models').glob('*/model.toml')):
             try:
                 model = tomllib.loads(path.read_text())
                 self.catalog.append({k: model.get(k) for k in ('id', 'name', 'description', 'default_context_length', 'max_context_length')})

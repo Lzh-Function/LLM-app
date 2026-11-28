@@ -34,7 +34,7 @@ done
 | ファイル | 内容 |
 |---|---|
 | `/workspace/LLM/<モデル>/server.log` | チャット UI から起動した llama-server のログ (起動ごとに追記、ローテーションなし)。UI の「ログ」ボタンでも閲覧可 |
-| `/workspace/LLM/qwen3.8-flash-next/server-codex.log` | Codex テスト時に起動したサーバーのログ |
+| `/workspace/LLM/.runtime/archive/qwen3.8-flash-next/server-codex.log` | Codex テスト時に起動したサーバーのログ |
 | `/workspace/LLM/llm-chat/chat.log` | nohup 起動時の UI アクセスログ (URL とステータスのみ) |
 | `/workspace/LLM/aivisspeech/server.log`、`/workspace/LLM/voicevox/server.log` | 音声エンジン自動起動時のログ。合成するテキストが記録される場合がある |
 | `/workspace/LLM/llm-chat/history/` | 「履歴を保存」オン時の会話 (JSON + Markdown) |

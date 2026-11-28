@@ -29,7 +29,7 @@ codex -p flash-next
 
 | 項目 | 設定 |
 | --- | --- |
-| 重み | `qwen3.5-9b/models/Qwen3.5-9B-UD-Q5_K_XL.gguf` |
+| 重み | `models/qwen3.5-9b/models/Qwen3.5-9B-UD-Q5_K_XL.gguf` |
 | エンジン | 標準llama.cpp b11160、CUDA 12.8 |
 | 画像エンコーダー | `models/mmproj-F16.gguf`、CPU配置 |
 | コンテキスト | 131,072トークン（128K） |
@@ -66,10 +66,10 @@ Qwen3.5はthinkingのON/OFFを公開する。細かなlow/high/xhighの推論強
 Ctrl+CでAPIとエンジンを停止し、ロックを解放する。外部へ公開せずlocalhostだけで待ち受ける。
 
 ```bash
-bash /workspace/LLM/qwen3.5-9b/watch-codex.sh
+bash /workspace/LLM/models/qwen3.5-9b/watch-codex.sh
 ```
 
-全文は`qwen3.5-9b/codex-traces/`にFlash Nextと同じ形式で保存する。
+全文は`models/qwen3.5-9b/codex-traces/`にFlash Nextと同じ形式で保存する。
 `latest/`が最新の起動分、`live.log`は生成中から追える時系列ログ。
 各リクエストの入力、思考、回答、ツール呼び出し、HTTP応答、生成時間を省略せず記録する。
 `CODEX_TRACE_DIR`で保存先を変更できる。サーバーログは`server-codex.log`、エンジンログは`codex-engine.log`。
@@ -117,7 +117,7 @@ bash /workspace/LLM/qwen3.5-9b/watch-codex.sh
 128K割当のまま長文入力も通り、GPUピークは9,393MiB、空きRAMは最低39.6GiBだった。
 
 結果とCodex JSONLは`/tmp/codex-qwen-9b/`、既定の全文記録は
-`qwen3.5-9b/codex-traces/20261011T131733.542671Z-68911/`。
+`models/qwen3.5-9b/codex-traces/20261011T131733.542671Z-68911/`。
 検証後はAPI・バックエンドの8083/8084を停止し、エンジン終了とGPUロック解放を確認した。
 
 新しい`./llm codex flash-next`と`codex -p flash-next`も実モデルで確認し、検索1回・ページ本文取得2回が成功した。

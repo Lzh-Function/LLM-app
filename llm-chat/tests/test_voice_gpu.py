@@ -139,11 +139,11 @@ class LoadingCancellationTest(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         shutil.copy2(Path(__file__).resolve().parents[2] / "llm", self.root / "llm")
-        with patch.object(server, "LLM_ROOT", self.root):
-            self.manager = server.ModelManager()
+        self.enterContext(patch.object(server, "LLM_ROOT", self.root))
+        self.manager = server.ModelManager()
         for name in ("a", "b"):
-            directory = self.root / name
-            directory.mkdir()
+            directory = self.root / "models" / name
+            directory.mkdir(parents=True)
             (directory / "model.toml").write_text(f'id = "{name}"\n')
             (directory / "serve.sh").write_text(
                 "exec "
@@ -151,7 +151,7 @@ class LoadingCancellationTest(unittest.IsolatedAsyncioTestCase):
                 + " -c 'import time; time.sleep(60)'\n"
             )
         self.manager.models = {
-            name: server.ModelInfo(name, name, "", 1, self.root / name) for name in ("a", "b")
+            name: server.ModelInfo(name, name, "", 1, self.root / "models" / name) for name in ("a", "b")
         }
         self.children = []
 

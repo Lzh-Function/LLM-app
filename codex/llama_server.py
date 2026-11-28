@@ -48,8 +48,7 @@ def interrupted(*_):
 
 
 def model_directory(settings):
-    directory = ROOT / "models" / settings["model_directory"]
-    return directory if directory.is_dir() else ROOT / settings["model_directory"]
+    return ROOT / "models" / settings["model_directory"]
 
 
 def main(settings):

@@ -37,7 +37,6 @@ class LauncherTests(unittest.TestCase):
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text(STUB)
         (self.root / "models/qwen3.5-9b/model.toml").write_text('id = "qwen3.5-9b"\n')
-        (self.root / "qwen3.5-9b").symlink_to("models/qwen3.5-9b")
         (self.root / "llm-chat").mkdir()
         binary = self.root / "bin"
         binary.mkdir()
@@ -111,11 +110,11 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("host=127.0.0.1\nport=5071\nctx=131072\n", result.stdout)
 
     def test_model_without_id_lists_configured_local_models(self):
-        second = self.root / "gemma4-26b-a4b"
+        second = self.root / "models/gemma4-26b-a4b"
         second.mkdir()
         (second / "model.toml").write_text('id = "gemma4-26b-a4b"\n')
         (second / "serve.sh").write_text(STUB)
-        incomplete = self.root / "incomplete"
+        incomplete = self.root / "models/incomplete"
         incomplete.mkdir()
         (incomplete / "model.toml").write_text('id = "incomplete"\n')
 
@@ -129,7 +128,7 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("script=", result.stdout)
 
     def test_model_list_handles_empty_repository(self):
-        (self.root / "qwen3.5-9b/model.toml").unlink()
+        (self.root / "models/qwen3.5-9b/model.toml").unlink()
         result = self.launch("model")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("  (none)\n", result.stdout)

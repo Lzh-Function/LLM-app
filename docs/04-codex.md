@@ -72,12 +72,12 @@ Strata側のAPI、namespace/customツール、会話履歴の扱いは[Strata公
 承認ポリシーはCodexの通常の`on-request`を使う。ネット接続を有効にするためにsandbox全体を無効化する必要はない。
 
 Qwenプロファイルの検索設定は`web_search = "live"`。現行StrataはOpenAIのホスト型`web_search`を除外するため、ネット検索は専用の`local_web_search` MCPから行う。
-セットアップは`codex/search-mcp/uv.lock`に従って専用の`.venv`へ依存関係を導入し、QwenプロファイルにMCPを登録する。Codex起動時に自動接続する。APIキーと検索サーバーの手動起動は不要。
+セットアップは`agents/search-mcp/uv.lock`に従って専用の`.venv`へ依存関係を導入し、QwenプロファイルにMCPを登録する。Codex起動時に自動接続する。APIキーと検索サーバーの手動起動は不要。
 
 - `web_search(query, max_results=5)`：検索結果のタイトル・URL・概要を返す。最大10件、検索処理の待機上限は30秒。
 - `fetch_page(url, max_chars=8000)`：HTTP/HTTPSページの本文を抽出して返す。最大20,000文字。
 
-実装は`codex/search-mcp/server.py`。既存の`llm-chat/src/llm_chat/search/`を再利用する。検索語は検索サービスへ、閲覧URLは対象サイトへ送信される。
+実装は`agents/search-mcp/server.py`。既存の`llm-chat/src/llm_chat/search/`を再利用する。検索語は検索サービスへ、閲覧URLは対象サイトへ送信される。
 検索する場面・ページ本文の確認・出典URLの引用はMCPの初期化時の`instructions`とツール説明で伝える。Codex標準の基本指示は書き換えない。
 MCPはローカルモデルのQwen・Bonsaiプロファイルに登録し、登録済みの他のMCPやプロジェクトの信頼設定は保持する。
 
@@ -109,7 +109,7 @@ GPU音声がONの間は起動を拒否する。Codexサーバー稼働中はllm-
 停止は起動ターミナルでCtrl+C。Strataがエンジンを終了してからGPU予約を解放する。
 既定ポートを変える場合は`./llm codex flash-next --port <番号>`とCodexの`base_url`の両方を揃える。
 
-ログは`qwen3.8-flash-next/server-codex.log`（サーバー）と`strata/strata-codex-sc117-iq3_xxs.log`（エンジン）。
+ログは`.runtime/archive/qwen3.8-flash-next/server-codex.log`（サーバー）と`strata/strata-codex-sc117-iq3_xxs.log`（エンジン）。
 起動時のターミナル出力も`server-codex.log`へ追記する。Codex用は`STRATA_DEBUG=1`で、API形式への変換前の生成テキストも記録する。
 確認コマンド:
 

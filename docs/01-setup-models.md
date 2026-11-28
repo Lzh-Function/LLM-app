@@ -78,7 +78,7 @@ hf download prism-ml/Ternary-Bonsai-2-27B-gguf \
   Ternary-Bonsai-2-27B-PQ2_0.gguf --local-dir /workspace/LLM/ternary-bonsai-2-27b/models
 hf download Hikari07jp/Ternary-Bonsai-2-27B-Abliterated-GGUF \
   Ternary-Bonsai-2-27B-Abliterated-PQ2_0.gguf \
-  --local-dir /workspace/LLM/ternary-bonsai-2-27b-abliterated/models
+  --local-dir /workspace/LLM/models/ternary-bonsai-2-27b-abliterated/models
 ```
 
 12GB VRAM では 32K コンテキストが収まらないという配布元の既知の問題があるため、
@@ -117,16 +117,16 @@ cd /workspace/LLM/qwen3.6-35b-a3b
 uvx --from huggingface_hub hf download unsloth/Qwen3.6-35B-A3B-GGUF \
     Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --local-dir models
 
-cd /workspace/LLM/gemma4-26b-a4b
+cd /workspace/LLM/models/gemma4-26b-a4b
 uvx --from huggingface_hub hf download unsloth/gemma-4-26B-A4B-it-GGUF \
     gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf --local-dir models
 
-cd /workspace/LLM/qwen3.5-9b
+cd /workspace/LLM/models/qwen3.5-9b
 uvx --from huggingface_hub hf download unsloth/Qwen3.5-9B-GGUF \
     Qwen3.5-9B-UD-Q5_K_XL.gguf --local-dir models
 
 # 完了後、中間キャッシュは削除してよい
-rm -rf /workspace/LLM/*/models/.cache
+rm -rf /workspace/LLM/models/*/models/.cache
 ```
 
 メモ:
@@ -238,7 +238,7 @@ OpenAI 互換 API の `tools` を渡してもツール定義がプロンプト�
 
 ## 6. モデルの追加方法
 
-1. `/workspace/LLM/<新ディレクトリ>/models/` に GGUF をダウンロード
+1. `/workspace/LLM/models/<モデルID>/models/` に GGUF をダウンロード
 2. 既存の `serve.sh` をコピーしてモデルパス・alias・サンプリングを変更 (`HOST`/`PORT` 環境変数を受けること)
 3. `model.toml` を作成:
    ```toml

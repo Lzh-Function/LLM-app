@@ -411,7 +411,7 @@
     "verified": true,
     "context": 131072,
     "codex_seconds": 30.00376802699975,
-    "trace_session": "/workspace/LLM/qwen3.5-9b/codex-traces/20261011T131733.542671Z-68911",
+    "trace_session": "/workspace/LLM/models/qwen3.5-9b/codex-traces/20261011T131733.542671Z-68911",
     "long_seconds": 78.69194230300036,
     "long_content_tokens": 122942,
     "ports_closed": {

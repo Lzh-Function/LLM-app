@@ -57,8 +57,8 @@ class ModelFailureTest(unittest.IsolatedAsyncioTestCase):
         self.manager = server.ModelManager()
         self.manager.models = {}
         for name in ("wide", "other"):
-            directory = self.root / name
-            directory.mkdir()
+            directory = self.root / "models" / name
+            directory.mkdir(parents=True)
             (directory / "model.toml").write_text(f'id = "{name}"\n')
             (directory / "backend.py").write_text(BACKEND)
             (directory / "serve.sh").write_text(
@@ -119,7 +119,7 @@ class ModelFailureTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("262144", result["error"])
         self.assertIn("コンテキスト長を下げる", result["error"])
         self.assertIn("CUDA error", result["error_detail"])
-        child = int((self.root / "wide/child-ready").read_text())
+        child = int((self.root / "models/wide/child-ready").read_text())
         stat = Path(f"/proc/{child}/stat")
         if stat.exists():
             self.assertIn(stat.read_text().rsplit(") ", 1)[1].split()[0], ("Z", "X"))
@@ -189,7 +189,7 @@ class ModelFailureTest(unittest.IsolatedAsyncioTestCase):
         self.assert_released()
 
     async def test_sigkill_reports_possible_oom_and_cleans_children(self):
-        path = self.root / "wide/backend.py"
+        path = self.root / "models/wide/backend.py"
         text = BACKEND.replace(
             "print('CUDA error: out of memory while allocating KV cache', flush=True)",
             "print('engine was killed', flush=True)",
@@ -205,7 +205,7 @@ class ModelFailureTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_startup_timeout_terminates_hanging_backend(self):
         # Even a hung parent that ignores graceful shutdown must be forcibly stopped.
-        (self.root / "wide/backend.py").write_text(
+        (self.root / "models/wide/backend.py").write_text(
             BACKEND.replace(
                 "root.joinpath('ready').write_text",
                 "signal.signal(signal.SIGTERM, signal.SIG_IGN)\nroot.joinpath('ready').write_text",
@@ -243,7 +243,7 @@ class ModelFailureTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(started.wait(), 3)
             previous = self.manager._proc.pid
             await asyncio.wait_for(self.manager.request_load("other", 8192), 3)
-            self.assertFalse((self.root / "other/ready").exists())
+            self.assertFalse((self.root / "models/other/ready").exists())
         finally:
             finish.set()
         await self.settled()
@@ -252,8 +252,8 @@ class ModelFailureTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.status, "ready")
 
     async def test_stale_oom_log_does_not_misclassify_next_failure(self):
-        (self.root / "wide/server.log").write_text("OLD ERROR: out of memory\n")
-        (self.root / "wide/backend.py").write_text(
+        (self.root / "models/wide/server.log").write_text("OLD ERROR: out of memory\n")
+        (self.root / "models/wide/backend.py").write_text(
             "print('invalid model file', flush=True)\n"
         )
         await self.manager.request_load("wide", 32768)

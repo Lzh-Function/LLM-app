@@ -10,11 +10,12 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from llama_responses import ROOT, chat_request, make_handler, response_events
-from local_agent import responses_port
-
-from trace_server import TraceStore, tracing_handler
 from bonsai_server import check_port
+from llama_responses import ROOT, chat_request, make_handler, response_events
+from trace_server import TraceStore, tracing_handler
+
+sys.path.insert(0, str(ROOT))
+from agents.local import responses_port
 
 
 TOOLS = [{"type": "namespace", "name": "functions", "tools": [
