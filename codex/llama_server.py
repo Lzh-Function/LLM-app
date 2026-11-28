@@ -47,18 +47,27 @@ def interrupted(*_):
     raise KeyboardInterrupt
 
 
+def model_directory(settings):
+    directory = ROOT / "models" / settings["model_directory"]
+    return directory if directory.is_dir() else ROOT / settings["model_directory"]
+
+
 def main(settings):
     name = settings["profile"]
-    directory = ROOT / settings["model_directory"]
+    directory = model_directory(settings)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=settings["port"])
     parser.add_argument("--backend-port", type=int, default=settings["backend_port"])
     parser.add_argument("--context", type=int, default=settings["context_window"])
+    parser.add_argument("--max-output", type=int)
+    parser.add_argument("--fit-agent", action="store_true")
     args = parser.parse_args()
     if not all(1 <= port <= 65535 for port in (args.port, args.backend_port)) or args.port == args.backend_port:
         parser.error("use two different valid ports")
     if not 4096 <= args.context <= settings["max_context_window"]:
         parser.error(f"context must be between 4096 and {settings['max_context_window']}")
+    if args.max_output is not None and not 1 <= args.max_output < args.context:
+        parser.error("max output must be positive and smaller than the context")
     for port in (args.port, args.backend_port):
         check_port(port)
     unload_chat()
@@ -79,15 +88,24 @@ def main(settings):
         previous_handler = signal.signal(signal.SIGTERM, interrupted)
         with (directory / "codex-engine.log").open("a") as log:
             try:
+                cache_type = "q4_0" if args.fit_agent and args.context > 131072 else settings["cache_type"]
                 command = ["bash", str(ROOT / "llm"), "model", directory.name, "--port", str(args.backend_port),
-                           "--ctx-size", str(args.context), "--gpu-layers", settings["gpu_layers"],
-                           "--fit", settings["fit"], "--cache-type-k", settings["cache_type"],
-                           "--cache-type-v", settings["cache_type"], "--reasoning-preserve",
+                           "--ctx-size", str(args.context),
+                           "--gpu-layers", "auto" if args.fit_agent else settings["gpu_layers"],
+                           "--fit", "on" if args.fit_agent else settings["fit"], "--cache-type-k", cache_type,
+                           "--cache-type-v", cache_type, "--reasoning-preserve",
                            "--ubatch-size", str(settings["ubatch_size"]), "--parallel", "1"]
                 if not settings["kv_offload"]:
                     command.append("--no-kv-offload")
+                if args.fit_agent:
+                    command += ["--fit-ctx", str(args.context)]
+                if settings.get("image_max_tokens") is not None:
+                    command += ["--image-max-tokens", str(settings["image_max_tokens"])]
+                if args.max_output is not None:
+                    command += ["--n-predict", str(args.max_output)]
                 process = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                                           pass_fds=(lock.fileno(),))
+                                           pass_fds=(lock.fileno(),),
+                                           env=dict(os.environ, HOST="127.0.0.1") if args.fit_agent else None)
                 backend = f"http://127.0.0.1:{args.backend_port}"
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 deadline = time.monotonic() + 300
@@ -108,7 +126,8 @@ def main(settings):
                     actual = json.load(response)["default_generation_settings"]["n_ctx"]
                 if actual != args.context:
                     raise RuntimeError(f"engine context {actual} differs from requested {args.context}")
-                httpd = ThreadingHTTPServer(("127.0.0.1", args.port), tracing_handler(make_handler(backend), trace))
+                httpd = ThreadingHTTPServer(("127.0.0.1", args.port),
+                                            tracing_handler(make_handler(backend, args.max_output), trace))
                 httpd.daemon_threads = True
                 threading.Thread(target=httpd.serve_forever, daemon=True).start()
                 print(f"[{name}] ready: http://127.0.0.1:{args.port}/v1; context={actual}", flush=True)
@@ -136,7 +155,7 @@ def main(settings):
 
 def run(profile):
     settings = json.loads((ROOT / f"codex/{profile}-runtime.json").read_text())
-    log = private_file(ROOT / settings["model_directory"] / "server-codex.log")
+    log = private_file(model_directory(settings) / "server-codex.log")
     terminal_out, terminal_err = sys.stdout, sys.stderr
     log_lock = threading.Lock()
     sys.stdout, sys.stderr = Tee(terminal_out, log, log_lock), Tee(terminal_err, log, log_lock)
@@ -149,6 +168,6 @@ def run(profile):
 
 if __name__ == "__main__":
     profile = sys.argv.pop(1) if len(sys.argv) > 1 else ""
-    if profile not in ("bonsai", "qwen-9b"):
-        raise SystemExit("usage: llama_server.py {bonsai|qwen-9b} [options]")
+    if profile not in ("bonsai", "qwen-9b", "gemma"):
+        raise SystemExit("usage: llama_server.py {bonsai|qwen-9b|gemma} [options]")
     run(profile)

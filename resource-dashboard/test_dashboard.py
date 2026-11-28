@@ -139,12 +139,12 @@ class ConnectionTests(unittest.TestCase):
             monitor = server.Monitor(state_dir=Path(directory))
             self.addCleanup(monitor.close)
             target = monitor.workers['colab-inkling'].target
-            path = Path(directory) / 'codex' / target['runtime_dir'] / 'session.json'
+            path = Path(directory) / target['runtime_dir'] / 'session.json'
             self.assertEqual(server.runtime_port(target['runtime_dir'], target['port']), 8087)
             path.parent.mkdir(parents=True)
             path.write_text('{"port": 9087}')
             self.assertEqual(server.runtime_port(target['runtime_dir'], target['port']), 9087)
-            self.assertEqual(server.runtime_port('colab-qwen/.runtime', 8085), 8085)
+            self.assertEqual(server.runtime_port('.runtime/colab/qwen', 8085), 8085)
             self.assertEqual((target['session'], target['work']), ('strata-inkling', '/content/strata-qwen'))
 
     def test_remote_config_reads_only_the_served_models_output_cap(self):

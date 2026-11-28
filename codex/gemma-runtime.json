@@ -1,0 +1,14 @@
+{
+  "profile": "gemma",
+  "model_directory": "gemma4-26b-a4b",
+  "port": 8088,
+  "backend_port": 8089,
+  "context_window": 262144,
+  "max_context_window": 262144,
+  "cache_type": "q8_0",
+  "kv_offload": true,
+  "gpu_layers": "auto",
+  "fit": "on",
+  "image_max_tokens": 1024,
+  "ubatch_size": 1024
+}

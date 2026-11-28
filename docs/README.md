@@ -25,12 +25,10 @@ WSL2 + Dev Container 上で、llama.cpp と Prism ML 版を使ってローカル
 │   └── VERSION
 ├── llama-prism/          Bonsai 2 専用の Prism ML fork (CUDA 12.8, b10735)
 ├── strata/              他の連携が参照するPythonコード・環境
-├── ternary-bonsai-2-27b-abliterated/ Hikari07jp v0.1 PQ2_0 (7.21GB) + mmproj
-├── gemma4-26b-a4b/       MoE 26B/A4B  UD-Q4_K_XL (17.01GB)
-├── qwen3.5-9b/           Dense 9B     UD-Q5_K_XL (6.74GB)
-│   ├── models/*.gguf     モデル本体
-│   ├── serve.sh          ./llm model が呼ぶ内部起動スクリプト
-│   ├── model.toml        チャット UI 用メタデータ
+├── models/              Qwen3.5-9B・Gemma・Bonsai・Inklingの設定と重み
+├── agents/              ローカルエージェントと共通Web検索MCP
+├── colab/               Colabランタイムの管理コード
+├── .runtime/            DSH・Colab状態・ダッシュボード設定（Git管理外）
 │   └── server.log        起動ログ (追記)
 └── llm-chat/             統合チャット UI (uv + FastAPI, :5070)
     ├── src/llm_chat/     サーバー / エージェント / 検索 / 静的 UI
@@ -76,7 +74,7 @@ Hikari07jp 版は v0.1 プレビュー。Bonsai 2 の思考切替は `reasoning_
 12. [12-codex-qwen-9b.md](12-codex-qwen-9b.md) — Qwen3.5-9BのCodex連携、128K設定、コンテキスト比較と実測
 
 13. [13-colab-glm53-research.md](13-colab-glm53-research.md) — GLM-5.3／Flashの通常版・無検閲版をColab A100で動かす調査、配布・量子化・エンジンの比較
-14. [14-colab-glm53-runtime-plan.md](14-colab-glm53-runtime-plan.md) — Colab A100で使う3変種の配布・容量予算・コンテキスト長の計画と `codex/colab-glm` 実装、実測項目
+14. [14-colab-glm53-runtime-plan.md](14-colab-glm53-runtime-plan.md) — Colab A100で使う3変種の配布・容量予算・コンテキスト長の計画と `colab/glm` 実装、実測項目
 
 ## 今後の拡張候補
 

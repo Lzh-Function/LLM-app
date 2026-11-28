@@ -18,7 +18,7 @@ from serve.frontend import Event, ToolCall
 from serve.responses import Assembler, ResponsesError, check_request, input_messages, request_tools, template_kwargs, text_format
 
 
-def chat_request(request):
+def chat_request(request, max_output_tokens=None):
     check_request(request)
     messages = input_messages(request)
     pending = deque()
@@ -44,8 +44,11 @@ def chat_request(request):
         "model": request.get("model", "ternary-bonsai-2-27b-abliterated"),
         "messages": messages, "stream": True, "stream_options": {"include_usage": True},
         "chat_template_kwargs": template_kwargs(request, {"reasoning_effort": "medium"}),
-        "max_tokens": request.get("max_output_tokens", 16384),
+        "max_tokens": request.get("max_output_tokens", max_output_tokens or 16384),
     }
+    if max_output_tokens is not None and isinstance(body["max_tokens"], int):
+        requested = body["max_tokens"]
+        body["max_tokens"] = min(requested, max_output_tokens) if requested > 0 else max_output_tokens
     if tools:
         body["tools"] = [{"type": "function", "function": tool} for tool in tools]
     for key in ("temperature", "top_p", "parallel_tool_calls"):
@@ -130,7 +133,7 @@ def sse_chunks(response):
     raise OSError("backend stream ended without [DONE]")
 
 
-def make_handler(backend):
+def make_handler(backend, max_output_tokens=None):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     class Handler(BaseHTTPRequestHandler):
@@ -169,9 +172,9 @@ def make_handler(backend):
                 return
             try:
                 request = json.loads(self._body())
-                body, names, skipped = chat_request(request)
+                body, names, skipped = chat_request(request, max_output_tokens)
                 if skipped:
-                    print("[llama] hosted tools omitted: " + ", ".join(skipped), flush=True)
+                    print("[llama] hosted tools omitted: " + ", ".join(skipped), file=sys.stderr, flush=True)
                 upstream = urllib.request.Request(backend + "/v1/chat/completions", data=json.dumps(body).encode(),
                                                   headers={"Content-Type": "application/json"})
                 # Open before sending headers so backend errors retain their HTTP status.
@@ -204,11 +207,11 @@ def make_handler(backend):
             except (ValueError, OSError) as exc:
                 if streaming:
                     self.record.update(state="error", error=str(exc))
-                    print(f"[llama API] stream disconnected: {exc}", flush=True)
+                    print(f"[llama API] stream disconnected: {exc}", file=sys.stderr, flush=True)
                 else:
                     self._json(502, {"error": {"message": str(exc)}})
 
         def log_message(self, format, *args):
-            print("[llama API] " + format % args, flush=True)
+            print("[llama API] " + format % args, file=sys.stderr, flush=True)
 
     return Handler

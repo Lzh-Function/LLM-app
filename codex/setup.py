@@ -86,7 +86,7 @@ def main():
     previous = previous_gpt_settings(root) if migrate else None
     instructions = standard_instructions((previous if migrate else old).get("model", "gpt-6.1-sol"))
     subprocess.run(
-        ["uv", "sync", "--project", str(SOURCE / "search-mcp"), "--locked"],
+        ["uv", "sync", "--project", str(SOURCE.parent / "agents/search-mcp"), "--locked"],
         check=True,
     )
     backup = (

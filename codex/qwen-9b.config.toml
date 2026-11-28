@@ -26,8 +26,8 @@ apps = false
 multi_agent = false
 
 [mcp_servers.local_web_search]
-command = "@ROOT@/codex/search-mcp/.venv/bin/python"
-args = ["@ROOT@/codex/search-mcp/server.py"]
+command = "@ROOT@/agents/search-mcp/.venv/bin/python"
+args = ["@ROOT@/agents/search-mcp/server.py"]
 startup_timeout_sec = 30
 tool_timeout_sec = 45
 enabled = true

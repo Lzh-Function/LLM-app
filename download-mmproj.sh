@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 download() {
-    local repo="$1" target="$2" file="$3"
+    local repo="$1" target="models/$2" file="$3"
+    [[ -d "$target" ]] || target="$2"
     mkdir -p "$target/models"
     if [[ -s "$target/models/$file" ]]; then
         echo "取得済み: $target/models/$file"

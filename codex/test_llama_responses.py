@@ -1,5 +1,6 @@
 """Check the Codex protocol features absent from Prism's native Responses API."""
 
+import contextlib
 import json
 import http.client
 import sys
@@ -10,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from llama_responses import ROOT, chat_request, make_handler, response_events
+from local_agent import responses_port
 
 from trace_server import TraceStore, tracing_handler
 from bonsai_server import check_port
@@ -26,6 +28,38 @@ def chunk(delta=None, finish=None, **extra):
 
 
 class ResponsesTest(unittest.TestCase):
+    def test_native_agent_proxy_preserves_streaming_and_applies_output_budget(self):
+        class Backend(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(f"data: {body['max_output_tokens']}\n\n".encode())
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Backend) as backend:
+            thread = threading.Thread(target=backend.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with responses_port(backend.server_port, 32768, native=True) as port:
+                    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+                        client.request("POST", "/v1/responses", json.dumps({"max_output_tokens": 65536}))
+                        response = client.getresponse()
+                        self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
+                        self.assertEqual(response.read(), b"data: 32768\n\n")
+            finally:
+                backend.shutdown()
+                thread.join()
+
+    def test_agent_output_budget_sets_default_and_caps_explicit_requests(self):
+        for supplied, expected in (({}, 32768), ({"max_output_tokens": 65536}, 32768),
+                                   ({"max_output_tokens": 80}, 80)):
+            body, _, _ = chat_request({"input": "hello", **supplied}, 32768)
+            self.assertEqual(body["max_tokens"], expected)
+
     def test_split_function_and_custom_calls_round_trip_with_reasoning(self):
         request = {"input": "edit", "tools": TOOLS, "include": ["reasoning.encrypted_content"]}
         _, names, _ = chat_request(request)

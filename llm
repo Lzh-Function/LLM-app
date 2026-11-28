@@ -8,17 +8,18 @@ usage() {
     cat <<'USAGE'
 Usage: ./llm <service> [arguments]
 
-  chat [args]                 Chat UI (:5070)
-  studio [args]               Voice production UI (:5080)
-  dashboard [args]            Resource dashboard (:5090)
-  model [model-id] [args]    List models or start a local model API (:5071)
-  codex <profile> [args]     Local Codex model API
-  colab <qwen|glm|inkling> [args]  Colab models and clients
-  voice <engine> [args]      aivisspeech, voicevox, irodori, qwen
+  i [c|d|start]              Local Inkling (default: DSH)
+  u [c|d|cc|dc|start|stop]    Colab Qwen uncensored (default: DSH)
+  c <model> [args]           Local Codex client
+  d <model> [args]           Local DSH client
+  colab <q|g|i> <action>     Qwen, GLM, or Inkling (-u for uncensored)
+  model [id] [args]          List or serve local GGUF models
+  chat | dashboard | studio
+  voice <engine> [args]
 
-Run ./llm model to list configured local models. A model directory needs
-both model.toml and serve.sh; installed weights are checked at startup.
-Start services through this command; backend scripts are internal.
+Local profiles: qwen-9b, gemma, bonsai, inkling.
+Long forms: agent <model> <codex|dsh|start>, codex <profile> (API only).
+Colab client shortcuts: c=codex, d=dsh, cc=client, dc=dsh-client.
 USAGE
 }
 
@@ -29,19 +30,71 @@ fail() {
 }
 
 list_models() {
-    local model_dir model found=0
+    local path name found
     printf 'Configured local models:\n'
-    for model_dir in "$LLM_ROOT"/*; do
-        [[ -d "$model_dir" && -f "$model_dir/model.toml" && -f "$model_dir/serve.sh" ]] || continue
-        model="${model_dir##*/}"
-        [[ "$model" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$model" != *..* ]] || continue
-        printf '  %s\n' "$model"
-        found=1
-    done
-    if [[ "$found" -eq 0 ]]; then
-        printf '  (none)\n'
-    fi
+    found="$(for path in "$LLM_ROOT"/models/* "$LLM_ROOT"/*; do
+        [[ -f "$path/model.toml" && -f "$path/serve.sh" ]] || continue
+        name="${path##*/}"
+        [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$name" != *..* ]] || continue
+        printf '  %s\n' "$name"
+    done | LC_ALL=C sort -u)"
+    printf '%s\n' "${found:-  (none)}"
     printf '\nStart one with: ./llm model <model-id>\n'
+}
+
+model_path() {
+    local model="$1" path
+    for path in "$LLM_ROOT/models/$model" "$LLM_ROOT/$model"; do
+        if [[ -f "$path/model.toml" && -f "$path/serve.sh" ]]; then
+            printf '%s\n' "$path"
+            return
+        fi
+    done
+    return 1
+}
+
+legacy_model_path() {
+    local path="$LLM_ROOT/models/$1"
+    [[ -f "$path/serve-codex.sh" ]] || path="$LLM_ROOT/$1"
+    printf '%s\n' "$path"
+}
+
+run_agent() {
+    local profile="$1" action="$2" python
+    shift 2
+    case "$profile" in
+        q) profile=qwen-9b ;;
+        g) profile=gemma ;;
+        b) profile=bonsai ;;
+        i|ink) profile=inkling ;;
+    esac
+    case "$action" in
+        c) action=codex ;;
+        d) action=dsh ;;
+    esac
+    python="$LLM_ROOT/strata/terminal/.venv/bin/python"
+    [[ -x "$python" ]] || python="$LLM_ROOT/strata/.venv/bin/python"
+    [[ -x "$python" ]] || python=python3
+    exec "$python" -B "$LLM_ROOT/agents/local.py" "$profile" "$action" "$@"
+}
+
+colab_run() {
+    local model="$1" action="${2:-}"
+    shift
+    [[ $# -eq 0 ]] || shift
+    case "$action" in
+        c) action=codex ;;
+        d) action=dsh ;;
+        cc) action=client ;;
+        dc) action=dsh-client ;;
+    esac
+    [[ -z "$action" ]] || set -- "$action" "$@"
+    case "$model" in
+        q|qwen) exec python3 "$LLM_ROOT/colab/qwen/session.py" "$@" ;;
+        i|ink|inkling) exec python3 "$LLM_ROOT/colab/qwen/session.py" --inkling "$@" ;;
+        g|glm) exec python3 "$LLM_ROOT/colab/glm/session.py" "$@" ;;
+        *) fail 'Choose colab q, g, or i.' ;;
+    esac
 }
 
 service="${1:-help}"
@@ -70,27 +123,46 @@ case "$service" in
         fi
         [[ "$model" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$model" != *..* ]] || fail 'Specify a model directory name.'
         shift
-        [[ -f "$LLM_ROOT/$model/model.toml" && -f "$LLM_ROOT/$model/serve.sh" ]] || fail "Unknown model: $model"
-        exec bash "$LLM_ROOT/$model/serve.sh" "$@"
+        path="$(model_path "$model")" || fail "Unknown model: $model"
+        exec bash "$path/serve.sh" "$@"
         ;;
     codex)
         profile="${1:-}"
         [[ $# -gt 0 ]] && shift
         case "$profile" in
-            qwen-9b) exec bash "$LLM_ROOT/qwen3.5-9b/serve-codex.sh" "$@" ;;
-            bonsai) exec bash "$LLM_ROOT/ternary-bonsai-2-27b-abliterated/serve-codex.sh" "$@" ;;
+            qwen-9b) exec bash "$(legacy_model_path qwen3.5-9b)/serve-codex.sh" "$@" ;;
+            bonsai) exec bash "$(legacy_model_path ternary-bonsai-2-27b-abliterated)/serve-codex.sh" "$@" ;;
             *) fail 'Choose codex qwen-9b or bonsai.' ;;
         esac
         ;;
+    agent)
+        if [[ "${1:-}" == -h || "${1:-}" == --help || $# -eq 0 ]]; then
+            python3 -B "$LLM_ROOT/agents/local.py" --help
+            exit 0
+        fi
+        [[ $# -ge 2 ]] || fail 'Choose a local model and codex, dsh, or start.'
+        run_agent "$@"
+        ;;
+    c|d)
+        [[ $# -ge 1 ]] || fail 'Choose a local model.'
+        profile="$1"
+        shift
+        run_agent "$profile" "$service" "$@"
+        ;;
+    i|u)
+        action=dsh
+        if [[ $# -gt 0 && "$1" != -* ]]; then
+            action="$1"
+            shift
+        fi
+        if [[ "$service" == i ]]; then
+            run_agent inkling "$action" "$@"
+        fi
+        colab_run qwen "$action" -u "$@"
+        ;;
     colab)
-        provider="${1:-}"
-        [[ $# -gt 0 ]] && shift
-        case "$provider" in
-            qwen) exec python3 "$LLM_ROOT/codex/colab-qwen/session.py" "$@" ;;
-            inkling) exec python3 "$LLM_ROOT/codex/colab-qwen/session.py" --inkling "$@" ;;
-            glm) exec python3 "$LLM_ROOT/codex/colab-glm/session.py" "$@" ;;
-            *) fail 'Choose colab qwen, glm or inkling.' ;;
-        esac
+        [[ $# -ge 1 ]] || fail 'Choose colab q, g, or i.'
+        colab_run "$@"
         ;;
     voice)
         engine="${1:-}"

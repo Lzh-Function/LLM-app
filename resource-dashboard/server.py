@@ -28,12 +28,12 @@ import collector
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 STATIC = HERE / 'static'
-STATE = HERE / '.runtime'
+STATE = ROOT / '.runtime/dashboard'
 MAX_BODY = 2 * 1024 * 1024
 COLAB_TARGETS = (
-    ('qwen', 'Qwen', 'strata-qwen', 'colab-qwen/.runtime', 8085),
-    ('glm', 'GLM', 'glm53-a100', 'colab-glm/.runtime', 8086),
-    ('inkling', 'Inkling', 'strata-inkling', 'colab-qwen/.runtime/inkling', 8087),
+    ('qwen', 'Qwen', 'strata-qwen', '.runtime/colab/qwen', 8085),
+    ('glm', 'GLM', 'glm53-a100', '.runtime/colab/glm', 8086),
+    ('inkling', 'Inkling', 'strata-inkling', '.runtime/colab/inkling', 8087),
 )
 
 
@@ -236,7 +236,7 @@ def model_metrics(base):
 
 def runtime_port(runtime_dir, default):
     try:
-        state = object_or_empty(json.loads((ROOT / 'codex' / runtime_dir / 'session.json').read_text()))
+        state = object_or_empty(json.loads((ROOT / runtime_dir / 'session.json').read_text()))
         value = state.get('port')
         return value if type(value) is int and 1 <= value <= 65535 else default
     except (OSError, ValueError):
@@ -389,7 +389,8 @@ class Monitor:
         self.events = {}
         self.custom = []
         self.catalog = []
-        for path in sorted(ROOT.glob('*/model.toml')):
+        paths = {path.parent.name: path for base in (ROOT, ROOT / 'models') for path in base.glob('*/model.toml')}
+        for path in sorted(paths.values(), key=lambda path: path.parent.name):
             try:
                 model = tomllib.loads(path.read_text())
                 self.catalog.append({k: model.get(k) for k in ('id', 'name', 'description', 'default_context_length', 'max_context_length')})

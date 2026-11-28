@@ -1,5 +1,8 @@
 # Downloaded LLM and speech model files
 models/
+!/models/
+/models/*/weights/
+/models/*/codex-traces/
 /llm-chat/voice-models/
 *.gguf
 *.gguf.part
@@ -40,8 +43,9 @@ models/
 # ONNX Runtime telemetry session sidecar
 :memory:.ses
 /llm-chat/history/
-/qwen3.8-flash-next/codex-traces/
+/qwen3.8-flash-next
 /qwen3.5-9b/codex-traces/
+/gemma4-26b-a4b/codex-traces/
 /ternary-bonsai-2-27b-abliterated/codex-traces/
 /docs/tmp_*
 *.log
@@ -62,7 +66,10 @@ id_rsa
 id_ed25519
 /codex/colab-qwen/.runtime/
 /codex/colab-glm/.runtime/
-/resource-dashboard/.runtime/
+/codex/.runtime/
+/colab/*/.runtime
+/.runtime/
+/resource-dashboard/.runtime
 
 # Python tooling
 .venv/

@@ -208,7 +208,7 @@ Drive認証後のruntime再接続・作業ディレクトリ準備は、1回最�
 - `full`（SLIM-E192）はMTPテンソルを持たないため、speculative decodeは使わない。
 - 変種ごとの `model` 名・エンジン・context選択肢・ファイル一覧は `manifest.json` の `variants` に置き、`default_variant` が既定になる。
 - [公式Codex provider設定](https://learn.chatgpt.com/docs/config-file/config-reference)に従いResponses APIを使用。専用モデルカタログとCLIオーバーライドを使い、通常のCodex設定は書き換えない。
-- ローカル: `codex/colab-glm/.runtime/` にSSH鍵、接続ログ、専用カタログ、`drive-sync-status.json`。git対象外、権限700。
+- ローカル: `.runtime/colab/glm/` にSSH鍵、接続ログ、専用カタログ、`drive-sync-status.json`。git対象外、権限700。
 - Colab内: `/content/glm53-a100/bootstrap.log` にビルド・取得・保護ランチャーの起動結果だけを保存する。推論中の標準出力・標準エラーはRAMに保存する。準備・起動失敗時はRAMのエンジン診断もローカルの `.runtime/bootstrap-error.log` に回収する。
 
 永続保存先を変える場合は `--data-dir /content/drive/MyDrive/任意のフォルダ`。MyDriveの外や未マウントのディレクトリは拒否する。モデル本体のダウンロード先は常にruntime SSDの `/content/glm53-a100/model-data/` で、`--data-dir` の影響は受けない。
@@ -245,7 +245,7 @@ Linux capabilitiesを落とし、対応kernelではLandlockの拒否ログも抑
 変更は次回の `start` / `codex` から適用する。既存サーバーへ `client` で接続するだけでは適用されず、過去のログも自動削除しない。
 Googleの管理基盤や独立した別プロセスまで含めた保存ゼロの保証ではない。
 
-ローカルの検証は `python3 codex/test_colab_privacy.py`。実kernelでの書き込み拒否、子プロセスへの継承、ログFDの閉鎖とモデルの読み取り専用mmapを検証する。
+ローカルの検証は `python3 colab/test_colab_privacy.py`。実kernelでの書き込み拒否、子プロセスへの継承、ログFDの閉鎖とモデルの読み取り専用mmapを検証する。
 モデル全体の保護付きAPI推論は未検証。2026-10-13のQwen A100では、保護下のCUDA初期化、PCIe計測、322MiBのembeddingのRAM固定とnative packの読込まで確認した（3分の起動試験ではAPI準備完了に到達せず終了）。GLMモデル本体でのGPU推論は未検証。
 2026-10-13のQwenのColab A100起動では、Landlock syscallが `Function not implemented` を返して停止したため、GLMにも共通の読み取り専用マウント方式を追加した。
 同日のColab CPU runtime（kernel `6.6.122+`）では最終版の `COLAB_PRIVACY_PREFLIGHT_OK` と `COLAB_PRIVACY_LIVE_CHECK_OK` を確認済み。
@@ -256,7 +256,7 @@ Googleの管理基盤や独立した別プロセスまで含めた保存ゼロ�
 
 ## 実装の確認状況
 
-`python3 codex/colab-glm/test_framework.py` で109件が通過。
+`python3 colab/glm/test_framework.py` で109件が通過。
 再開ダウンロード、SHA-256不一致、変更済みキャッシュ、Drive保存制約、空き容量、ポート競合、A100/RAMの検査、
 変種とcontextの選択（未知の値をビルド・取得前に拒否）、エンジンキャッシュキーの分離、
 llama-serverのsm_80ビルドとDriveキャッシュの復元・保存、Mayaのengine restore/saveとconfigの `model_name` 上書き、

@@ -1,6 +1,6 @@
 # llm-chat — 統合ローカル LLM チャット
 
-`/workspace/LLM/*/model.toml` を持つディレクトリを LLM として自動検出し、
+`/workspace/LLM/models/*/model.toml` または従来の `/workspace/LLM/*/model.toml` を持つディレクトリを LLM として自動検出し、
 ブラウザから選んだモデルを `./llm model` 経由で起動してチャットする。内部では各モデルの `serve.sh` が llama-server を実行する。
 VRAM 12GB では 1 モデルずつしか載らないため、切り替え時は前のモデルを停止してから起動する。
 
@@ -153,16 +153,14 @@ Qwenの導入・声作成・長文制作は[Qwen3-TTSの運用手順](../docs/09
 ├── llama.cpp/            共有ランタイム (prebuilt CUDA 12.8, bin/ + llama-server ラッパー)
 ├── llama-prism/          Bonsai 2 専用の Prism ML 版 llama.cpp
 ├── strata/              Strata 本体と専用 Python 環境
-├── ternary-bonsai-2-27b-abliterated/ Hikari07jp v0.1 PQ2_0 + mmproj
-├── gemma4-26b-a4b/       models/*.gguf, serve.sh, model.toml, server.log
-├── qwen3.5-9b/           同上
+├── models/              Qwen3.5-9B・Gemma・Bonsaiの重み、serve.sh、model.toml
 └── llm-chat/             このアプリ (FastAPI, ポート 5070 / 内部 llama-server は 5071)
     └── history/          保存された会話履歴
 ```
 
 ## モデルの追加
 
-新しいディレクトリに `models/` へ GGUF を置き、`serve.sh` (PORT/HOST 環境変数を受け取る)
+`LLM/models/<モデルID>/models/` に GGUF を置き、その親ディレクトリに `serve.sh` (PORT/HOST 環境変数を受け取る)
 と `model.toml` (`id`, `name`, `description`, `order`) を作ればアプリ再起動で一覧に出る。
 コンテキストを変更できるよう、`default_context_length`と`max_context_length`も指定し、
 `serve.sh`で`CTX_SIZE`環境変数を受け取る。省略時は安全側に両方32768として扱う。

@@ -1454,7 +1454,7 @@ class LifecycleTests(unittest.TestCase):
     def test_launcher_runs_this_session_module(self):
         launcher = session.HERE.parents[1] / 'llm'
         self.assertTrue(launcher.is_file() and launcher.stat().st_mode & 0o111)
-        self.assertIn('codex/colab-glm/session.py', launcher.read_text())
+        self.assertIn('colab/glm/session.py', launcher.read_text())
 
 
 class DriveHelperTests(unittest.TestCase):

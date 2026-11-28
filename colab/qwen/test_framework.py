@@ -97,7 +97,7 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(command[:3], ['/bin/dsh', 'web', '--patch'])
             self.assertEqual(command[4:], ['--no-open', '--port', '3081'])
             self.assertEqual(env['DSH_TELEMETRY_DISABLED'], '1')
-            self.assertEqual(Path(env['DSH_HOME']), session.STATE / 'dsh/uncensored')
+            self.assertEqual(Path(env['DSH_HOME']), session.dsh.RUNTIME / 'colab/qwen/uncensored')
             patch_rows = json.loads(Path(command[3]).read_text())
             route = patch_rows[0]['config']['providers']['strata-colab']
             self.assertEqual(route['baseURL'], 'http://127.0.0.1:8086/v1')

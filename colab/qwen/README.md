@@ -110,12 +110,12 @@ read-only（fine-grainedなら "Read" 権限のみ、リポジトリスコープ
 Node.js 24.9以上の環境で、リポジトリのルートから初回のみインストールする。
 
 ```bash
-npm install --prefix codex/colab-qwen/.runtime/dsh @deepseek-ai/dsh@0.2.2-rc.5
+npm install --prefix .runtime/colab/qwen/dsh @deepseek-ai/dsh@0.2.2-rc.5
 ```
 
 ```bash
 # Colabとdsh Web UIを起動
-./llm colab qwen dsh
+./llm colab q d
 
 # 別ターミナルで start / codex が稼働している場合は、dshだけ接続
 ./llm colab qwen dsh-client
@@ -126,10 +126,10 @@ npm install --prefix codex/colab-qwen/.runtime/dsh @deepseek-ai/dsh@0.2.2-rc.5
 
 ターミナルに表示されるトークン付きのURLをブラウザで開く（既定ポートは3080）。
 Web UIのポートを変えるには `dsh -- --port 3081`、SSHトンネルのポートを変えるには `dsh --port 8086` をコマンド末尾に指定する。
-`dsh --variant uncensored` で無検閲版を起動できる。`dsh-client` は稼働中のモデル名とコンテキスト長を取得する。
+`dsh --variant uncensored` で無検閲版を起動できる。短縮形は `./llm u`。Codexなら `./llm u c`。`dsh-client` は稼働中のモデル名とコンテキスト長を取得する。
 dshの1応答あたりの出力上限は推論を含めて32,768トークン。コンテキストが65,536未満なら、その半分を上限にする。
 
-dshはローカルで動作し、SSHトンネル経由でStrataの `/v1/chat/completions` を呼び出す。DeepSeekのAPIキーは不要。dshの会話履歴はローカルの `.runtime/dsh/<variant>/` に保存される。
+dshはローカルで動作し、SSHトンネル経由でStrataの `/v1/chat/completions` を呼び出す。DeepSeekのAPIキーは不要。dshの会話履歴はローカルの `.runtime/dsh/colab/qwen/<variant>/` に保存される。
 `dsh` の終了時はGDriveの同期後にColabを停止する。`dsh-client` の終了後も、起動元のColabは引き続き使える。
 
 ## Inkling 2 Miniを標準A100で使う
@@ -143,7 +143,7 @@ dshはローカルで動作し、SSHトンネル経由でStrataの `/v1/chat/com
 
 両方を同じランタイムにつなぐ場合は、まず `./llm colab inkling start` を実行し、準備完了後に別ターミナルから `./llm colab inkling client` または `./llm colab inkling dsh-client` を実行する。既定のローカルAPIポートは8087、dsh Web UIは3081。1応答の出力上限はCodex・dshともに32,768トークンで、推論も含む。コンテキストの残りが少ない場合、Strataは出力を残りの枠に合わせる。
 
-新しいランタイムごとに、重み・画像用ファイル・トークナイザー（合計約20 GB）をHugging Faceから一時SSDへ直接取得し、固定リビジョンのサイズとSHA-256を照合する。GDriveの `MyDrive/Strata-Inkling-data/` にはビルド済みエンジンをキャッシュする。終了時は `./llm colab inkling stop`。dshの履歴はローカルの `.runtime/inkling/dsh/uncensored/` に保存される。
+新しいランタイムごとに、重み・画像用ファイル・トークナイザー（合計約20 GB）をHugging Faceから一時SSDへ直接取得し、固定リビジョンのサイズとSHA-256を照合する。GDriveの `MyDrive/Strata-Inkling-data/` にはビルド済みエンジンをキャッシュする。終了時は `./llm colab inkling stop`。dshの履歴はローカルの `.runtime/dsh/colab/inkling/uncensored/` に保存される。
 
 ## 起動・終了を分ける
 
@@ -215,7 +215,7 @@ Drive認証後のruntime再接続・作業ディレクトリ準備は、1回最�
 - 既存の検索MCP用Python環境があれば接続する。推論とツール実行の実機確認は下記のとおり未完了。
 - Drive内: `models/IQ3_S/`、`models/IQ3_S-abliterated/`、`packs/iq3_s/`、`packs/iq3_s-abliterated/`、`mtp/rt/`、`artifacts/`。推論エンジンのログは `/dev/shm/colab-privacy-*/inference.log`（RAM）へ保存する。
 - runtime SSD内: `/content/strata-qwen/model-data/` 配下に選択した変種の `models/`、`packs/` と共有の `mtp/rt/`。runtime停止時に消える。推論中は読み取り専用。
-- ローカル: `codex/colab-qwen/.runtime/` にSSH鍵、接続ログ、専用カタログ。git対象外、ディレクトリ権限700。
+- ローカル: `.runtime/colab/qwen/` にSSH鍵、接続ログ、専用カタログ。git対象外、ディレクトリ権限700。
 - Colab内: `/content/strata-qwen/bootstrap.log` にビルド・取得・保護ランチャーの起動結果だけを保存する。推論中の標準出力・標準エラーはRAMに保存する。準備・起動失敗時はRAMのエンジン診断もローカルの `.runtime/bootstrap-error.log` に回収する。
 - 終了時の同期確認: `.runtime/drive-sync-status.json`。`confirmed: true` ならColabの `drive.flush_and_unmount()` の正常終了を確認した。
 
@@ -252,7 +252,7 @@ Colabのパイプ式core handlerは管理側の読み取り専用設定なので
 変更は次回の `start` / `codex` から適用され、すでに起動中のサーバーへ `client` で接続するだけでは適用されない。
 過去のログは自動削除しない。Googleの管理基盤や他の独立したプロセスまで含めた保存ゼロの保証ではない。
 
-ローカルの検証は `python3 codex/test_colab_privacy.py`。実kernelでの書き込み拒否、子プロセスへの継承、ログFDの閉鎖とモデルの読み取り専用mmapを検証する。
+ローカルの検証は `python3 colab/test_colab_privacy.py`。実kernelでの書き込み拒否、子プロセスへの継承、ログFDの閉鎖とモデルの読み取り専用mmapを検証する。
 モデル全体の保護付きAPI推論は未検証。2026-10-13のQwen A100では、保護下のCUDA初期化、PCIe計測、322MiBのembeddingのRAM固定、native projection、PLEのRAM読込、MTPロードまで進んだ。GPUキャッシュ充填中にStrata内部の900秒タイムアウトで終了したため、READY待ちを上記の起動待ち上限と合わせた。この待機時間修正後のA100実機起動は未確認。GLMモデル本体でのGPU推論は未検証。
 2026-10-13の実際のColab A100起動では、Landlock syscallが `Function not implemented` を返して停止したため、上記の読み取り専用マウント方式を追加した。
 同日のColab CPU runtime（kernel `6.6.122+`）では最終版の `COLAB_PRIVACY_PREFLIGHT_OK` と `COLAB_PRIVACY_LIVE_CHECK_OK` を確認済み。
@@ -327,5 +327,5 @@ SSD配置についても、コピー中のSHA検証でDriveを一度だけ読む
 **モデル本体のクラウド同期、修正後のIQ3_S推論・Codexの実ツール呼び出しは実機確認が必要。**
 
 ```bash
-python3 codex/colab-qwen/test_framework.py
+python3 colab/qwen/test_framework.py
 ```
